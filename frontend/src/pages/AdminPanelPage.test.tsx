@@ -106,7 +106,7 @@ describe('AdminPanelPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Export JSON Database/i }));
     await waitFor(() => expect(systemApi.exportDatabase).toHaveBeenCalled());
 
-    vi.spyOn(notificationsApi, 'sendSystemAlert').mockResolvedValue({ count: 3, message: 'Sent' });
+    vi.spyOn(notificationsApi, 'sendSystemAlert').mockResolvedValue({ success: true, count: 3, recipients: ['u1', 'u2', 'u3'] });
     fireEvent.change(screen.getByPlaceholderText(/Alert title/i), { target: { value: 'Maintenance' } });
     fireEvent.change(screen.getByPlaceholderText(/Announcement message/i), { target: { value: 'Upgrading DB at 02:00 UTC' } });
     fireEvent.click(screen.getByRole('button', { name: /Send System Alert/i }));

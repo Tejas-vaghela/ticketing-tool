@@ -57,7 +57,7 @@ describe('AppContext & useApp hook', () => {
     vi.spyOn(usersApi, 'listUsers').mockResolvedValue([]);
     vi.spyOn(projectsApi, 'listProjects').mockResolvedValue([]);
     vi.spyOn(notificationsApi, 'getNotifications').mockResolvedValue([
-      { id: 'db-n1', userId: 'user-1', title: 'Alert', message: 'Test', type: 'system', read: false, createdAt: new Date().toISOString() },
+      { id: 'db-n1', title: 'Alert', message: 'Test', type: 'system', read: false, createdAt: new Date().toISOString() },
     ]);
     vi.spyOn(issuesApi, 'listIssues').mockResolvedValue([]);
     vi.spyOn(epicsApi, 'listEpics').mockResolvedValue([]);
@@ -71,7 +71,15 @@ describe('AppContext & useApp hook', () => {
       workspaceName: 'Acme',
       theme: 'dark',
       notificationsEnabled: true,
-      slaSettings: { l1ResponseHours: 4, l1ResolutionHours: 24 },
+      slaSettings: {
+        l1ResponseHours: 4,
+        l1ResolutionHours: 24,
+        l2ResponseHours: 8,
+        l2ResolutionHours: 48,
+        l3ResponseHours: 16,
+        l3ResolutionHours: 72,
+        warningThresholdHours: 2,
+      },
       slaRules: {
         Highest: { responseHours: 1, resolutionHours: 4 },
         High: { responseHours: 2, resolutionHours: 8 },
@@ -79,8 +87,20 @@ describe('AppContext & useApp hook', () => {
         Low: { responseHours: 8, resolutionHours: 48 },
         Lowest: { responseHours: 24, resolutionHours: 72 },
       },
-      notifications: { emailOnAssign: true, emailOnEscalate: true, emailOnSLABreach: true, inAppNotifications: true },
-      preferences: { defaultPriority: 'Medium', defaultSupportLevel: 'L1', autoAssignOnEscalate: true },
+      notifications: {
+        issueAssigned: true,
+        commentAdded: true,
+        statusChanged: true,
+        mention: true,
+        sprintStarted: true,
+        sprintCompleted: true,
+      },
+      preferences: {
+        defaultIssueView: 'table',
+        defaultProjectId: 'proj-1',
+        dateFormat: 'YYYY-MM-DD',
+        timeFormat: 'HH:mm',
+      },
     });
     vi.spyOn(activityApi, 'getFeed').mockResolvedValue({ items: [], hasMore: false, total: 0 });
 
@@ -210,7 +230,7 @@ describe('AppContext & useApp hook', () => {
     vi.spyOn(savedFiltersApi, 'deleteFilter').mockResolvedValue({ success: true });
 
     vi.spyOn(notificationsApi, 'getNotifications').mockResolvedValue([
-      { id: 'srv-n1', userId: 'user-1', title: 'S', message: 'M', type: 'system', read: false, createdAt: new Date().toISOString() },
+      { id: 'srv-n1', title: 'S', message: 'M', type: 'system', read: false, createdAt: new Date().toISOString() },
     ]);
     vi.spyOn(notificationsApi, 'markAsRead').mockResolvedValue({} as any);
     vi.spyOn(notificationsApi, 'markAllAsRead').mockResolvedValue({ success: true, count: 1 });

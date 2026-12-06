@@ -64,7 +64,7 @@ describe('IssueDetailPage', () => {
   it('loads issue details, attachments, activity, and submits a public comment', async () => {
     vi.spyOn(issuesApi, 'getIssue').mockResolvedValue(stableIssues[0] as any);
     vi.spyOn(attachmentsApi, 'listAttachments').mockResolvedValue([
-      { id: 'att-1', filename: 'trace.log', fileType: 'text/plain', fileSize: 2048, uploadDate: new Date().toISOString() },
+      { id: 'att-1', issueId: 'INB-101', filename: 'trace.log', fileType: 'text/plain', fileSize: 2048, uploadDate: new Date().toISOString() },
     ]);
     vi.spyOn(attachmentsApi, 'downloadAttachment').mockResolvedValue(undefined);
     vi.spyOn(activityApi, 'getIssueActivity').mockResolvedValue([

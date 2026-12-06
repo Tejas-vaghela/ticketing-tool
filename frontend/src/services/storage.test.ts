@@ -82,8 +82,8 @@ describe('storage service & helpers', () => {
     expect(storage.getActivity()).toEqual([]);
 
     storage.saveNotifications([
-      { id: 'n1', userId: 'u1', title: 'T', message: 'M', type: 'system', read: false, createdAt: '2026-01-01' },
-      { id: 'n1', userId: 'u1', title: 'T', message: 'Dup', type: 'system', read: false, createdAt: '2026-01-01' },
+      { id: 'n1', title: 'T', message: 'M', type: 'system', read: false, createdAt: '2026-01-01' },
+      { id: 'n1', title: 'T', message: 'Dup', type: 'system', read: false, createdAt: '2026-01-01' },
     ]);
     expect(storage.getNotifications()).toHaveLength(1);
     storage.saveNotifications(null as any);
@@ -122,6 +122,8 @@ describe('storage service & helpers', () => {
       updatedDate: new Date(now).toISOString(),
       responseSLAHours: 2,
       resolutionSLAHours: 8,
+      escalationHistory: [],
+      attachments: [],
     };
 
     const within = calculateSLAInfo(base);
