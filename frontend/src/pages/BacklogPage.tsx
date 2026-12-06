@@ -19,6 +19,7 @@ import { PriorityBadge } from '../components/common/PriorityBadge';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { TypeBadge } from '../components/common/TypeBadge';
 import { Sprint, Issue } from '../types';
+import { sprintsApi } from '../services/api';
 import { CreateIssueModal } from '../components/issue/CreateIssueModal';
 import { ConfirmModal } from '../components/common/ConfirmModal';
 
@@ -58,6 +59,41 @@ export const BacklogPage: React.FC = () => {
   const activeSprint = projectSprints.find(s => s.status === 'active');
   const plannedSprints = projectSprints.filter(s => s.status === 'future' || s.status === 'planned');
   const completedSprints = projectSprints.filter(s => s.status === 'completed');
+
+  const [activeSprintIssuesRemote, setActiveSprintIssuesRemote] = useState<Issue[] | null>(null);
+  const [activeSprintProgress, setActiveSprintProgress] = useState<{
+    totalIssues: number;
+    completedIssues: number;
+    openIssues: number;
+    totalStoryPoints: number;
+    completedStoryPoints: number;
+    remainingStoryPoints: number;
+    progressPercentage: number;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (!activeSprint?.id) {
+      setActiveSprintIssuesRemote(null);
+      setActiveSprintProgress(null);
+      return;
+    }
+    let active = true;
+    Promise.all([
+      sprintsApi.getSprintIssues(activeSprint.id),
+      sprintsApi.getSprintProgress(activeSprint.id),
+    ])
+      .then(([sprintIssueList, progress]) => {
+        if (!active) return;
+        if (Array.isArray(sprintIssueList)) setActiveSprintIssuesRemote(sprintIssueList);
+        if (progress) setActiveSprintProgress(progress);
+      })
+      .catch(err => {
+        console.warn('[BacklogPage] Failed to load server sprint telemetry:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeSprint?.id, issues]);
 
   // Issues in backlog (no sprint assigned or not in active/planned sprint)
   const backlogIssues = issues.filter(
@@ -155,7 +191,9 @@ export const BacklogPage: React.FC = () => {
                   <span>{new Date(activeSprint.startDate).toLocaleDateString()} – {new Date(activeSprint.endDate).toLocaleDateString()}</span>
                   <span>•</span>
                   <span>
-                    {issues.filter(i => i.sprintId === activeSprint.id).length} issues
+                    {activeSprintProgress
+                      ? `${activeSprintProgress.totalIssues} issues (${activeSprintProgress.completedStoryPoints}/${activeSprintProgress.totalStoryPoints} pts • ${activeSprintProgress.progressPercentage}% done)`
+                      : `${(activeSprintIssuesRemote || issues.filter(i => i.sprintId === activeSprint.id)).length} issues`}
                   </span>
                 </div>
               </div>

@@ -98,6 +98,48 @@ describe('ReportsService', () => {
         }),
       );
     });
+
+    it('should count all 8 IssueStatus enum values without dropping To_Do, In_Review, Testing, or Blocked', async () => {
+      const makeIssue = (id: string, status: string) => ({
+        id,
+        status,
+        priority: 'Medium',
+        supportLevel: 'L1',
+        isEscalated: false,
+        responseSLAHours: 8,
+        resolutionSLAHours: 48,
+        firstRespondedAt: new Date(Date.now() - 3600000),
+        resolvedAt: status === 'Resolved' || status === 'Closed' ? new Date() : null,
+        createdDate: new Date(Date.now() - 3600000),
+        projectId: 'proj-1',
+        project: { id: 'proj-1', name: 'Web App', key: 'WEB' },
+      });
+
+      prisma.issue.findMany.mockResolvedValue([
+        makeIssue('i-1', 'Open'),
+        makeIssue('i-2', 'To_Do'),
+        makeIssue('i-3', 'In_Progress'),
+        makeIssue('i-4', 'In_Review'),
+        makeIssue('i-5', 'Testing'),
+        makeIssue('i-6', 'Blocked'),
+        makeIssue('i-7', 'Resolved'),
+        makeIssue('i-8', 'Closed'),
+      ]);
+
+      const result = await service.getSummary();
+
+      expect(result.total).toBe(8);
+      expect(result.statusCounts).toEqual({
+        Open: 1,
+        To_Do: 1,
+        In_Progress: 1,
+        In_Review: 1,
+        Testing: 1,
+        Blocked: 1,
+        Resolved: 1,
+        Closed: 1,
+      });
+    });
   });
 
   describe('getSlaMetrics', () => {

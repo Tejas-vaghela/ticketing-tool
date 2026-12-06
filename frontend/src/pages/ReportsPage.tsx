@@ -25,7 +25,7 @@ import {
   Award
 } from 'lucide-react';
 import { calculateSLAInfo } from '../services/storage';
-import { reportsApi, ReportsSummary } from '../services/api';
+import { reportsApi, ReportsSummary, SlaMetrics } from '../services/api';
 
 const COLORS = ['#3b82f6', '#06b6d4', '#f59e0b', '#8b5cf6', '#10b981', '#ef4444'];
 const PRIORITY_COLORS: Record<string, string> = {
@@ -39,12 +39,17 @@ const PRIORITY_COLORS: Record<string, string> = {
 export const ReportsPage: React.FC = () => {
   const { issues, projects, users, addToast } = useApp();
   const [backendSummary, setBackendSummary] = React.useState<ReportsSummary | null>(null);
+  const [slaMetrics, setSlaMetrics] = React.useState<SlaMetrics | null>(null);
 
   React.useEffect(() => {
     async function loadReports() {
       try {
-        const sum = await reportsApi.getSummary();
+        const [sum, sla] = await Promise.all([
+          reportsApi.getSummary(),
+          reportsApi.getSlaMetrics(),
+        ]);
         setBackendSummary(sum);
+        setSlaMetrics(sla);
       } catch (err) {
         console.warn('[ReportsPage] Backend reports fetch failed, using computed metrics:', err);
       }
@@ -216,9 +221,13 @@ export const ReportsPage: React.FC = () => {
             <Clock size={16} className="text-blue-500" />
           </div>
           <div className="mt-2 text-2xl font-bold text-zinc-900 dark:text-zinc-100">
-            28 mins
+            {slaMetrics
+              ? slaMetrics.avgResponseHours > 0 && slaMetrics.avgResponseHours < 1
+                ? `${Math.round(slaMetrics.avgResponseHours * 60)} mins`
+                : `${slaMetrics.avgResponseHours} hrs`
+              : '0 hrs'}
           </div>
-          <p className="text-[11px] text-zinc-400 mt-1">Faster than SLA threshold (1h)</p>
+          <p className="text-[11px] text-zinc-400 mt-1">Server-calculated across responded tickets</p>
         </div>
 
         {/* Avg Resolution */}
@@ -228,9 +237,11 @@ export const ReportsPage: React.FC = () => {
             <CheckCircle2 size={16} className="text-indigo-500" />
           </div>
           <div className="mt-2 text-2xl font-bold text-zinc-900 dark:text-zinc-100">
-            4.2 hrs
+            {slaMetrics ? `${slaMetrics.avgResolutionHours} hrs` : '0 hrs'}
           </div>
-          <p className="text-[11px] text-zinc-400 mt-1">Measured across all closed tickets</p>
+          <p className="text-[11px] text-zinc-400 mt-1">
+            Measured across {slaMetrics?.resolvedCount ?? 0} resolved tickets
+          </p>
         </div>
 
         {/* Breached Count */}

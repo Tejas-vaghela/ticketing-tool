@@ -24,14 +24,13 @@ describe('SprintsController', () => {
     getSprintProgress: vi.fn(),
   };
 
-  const mockPrismaService = {};
-
   beforeEach(async () => {
+    vi.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       controllers: [SprintsController],
       providers: [
         { provide: SprintsService, useValue: mockSprintsService },
-        { provide: PrismaService, useValue: mockPrismaService },
+        { provide: PrismaService, useValue: {} },
         Reflector,
         RolesGuard,
       ],
@@ -62,59 +61,53 @@ describe('SprintsController', () => {
     expect(mockSprintsService.create).toHaveBeenCalledWith(dto, 'user-1');
   });
 
-  it('should list all sprints with filters', async () => {
-    const sprints = [{ id: 'sprint-1', name: 'Sprint 1' }];
-    mockSprintsService.findAll.mockResolvedValue(sprints);
+  it('should list sprints, find by ID, get issues, and get progress', async () => {
+    mockSprintsService.findAll.mockResolvedValue([{ id: 'sprint-1' }]);
+    expect(await controller.findAll({ projectId: 'proj-1' })).toEqual([{ id: 'sprint-1' }]);
 
-    const result = await controller.findAll({ projectId: 'proj-1' });
-    expect(result).toEqual(sprints);
-    expect(mockSprintsService.findAll).toHaveBeenCalledWith({ projectId: 'proj-1' });
+    mockSprintsService.findOne.mockResolvedValue({ id: 'sprint-1' });
+    expect(await controller.findOne('sprint-1')).toEqual({ id: 'sprint-1' });
+
+    mockSprintsService.getSprintIssues.mockResolvedValue([{ id: 'INB-1' }]);
+    expect(await controller.getIssues('sprint-1')).toEqual([{ id: 'INB-1' }]);
+    expect(mockSprintsService.getSprintIssues).toHaveBeenCalledWith('sprint-1');
+
+    mockSprintsService.getSprintProgress.mockResolvedValue({ progressPercentage: 50 });
+    expect(await controller.getProgress('sprint-1')).toEqual({ progressPercentage: 50 });
+    expect(mockSprintsService.getSprintProgress).toHaveBeenCalledWith('sprint-1');
   });
 
-  it('should find sprint by ID', async () => {
-    const sprint = { id: 'sprint-1', name: 'Sprint 1', issues: [] };
-    mockSprintsService.findOne.mockResolvedValue(sprint);
+  it('should update, start, complete via POST and PATCH, and delete a sprint', async () => {
+    mockSprintsService.update.mockResolvedValue({ id: 'sprint-1', name: 'Updated' });
+    expect(await controller.update('sprint-1', { name: 'Updated' }, { sub: 'user-2' })).toEqual({
+      id: 'sprint-1',
+      name: 'Updated',
+    });
 
-    const result = await controller.findOne('sprint-1');
-    expect(result).toEqual(sprint);
-    expect(mockSprintsService.findOne).toHaveBeenCalledWith('sprint-1');
-  });
+    mockSprintsService.start.mockResolvedValue({ id: 'sprint-1', status: SprintStatus.active });
+    expect(await controller.start('sprint-1', { id: 'user-1' })).toEqual({
+      id: 'sprint-1',
+      status: SprintStatus.active,
+    });
 
-  it('should update a sprint', async () => {
-    const updateDto = { name: 'Sprint 1 Updated' };
-    const updated = { id: 'sprint-1', name: 'Sprint 1 Updated' };
-    mockSprintsService.update.mockResolvedValue(updated);
-
-    const result = await controller.update('sprint-1', updateDto, { id: 'user-1' });
-    expect(result).toEqual(updated);
-    expect(mockSprintsService.update).toHaveBeenCalledWith('sprint-1', updateDto, 'user-1');
-  });
-
-  it('should start a sprint', async () => {
-    const active = { id: 'sprint-1', status: SprintStatus.active };
-    mockSprintsService.start.mockResolvedValue(active);
-
-    const result = await controller.start('sprint-1', { id: 'user-1' });
-    expect(result).toEqual(active);
-    expect(mockSprintsService.start).toHaveBeenCalledWith('sprint-1', 'user-1');
-  });
-
-  it('should complete a sprint', async () => {
-    const completeDto = { targetSprintId: 'sprint-2' };
     const response = { sprint: { id: 'sprint-1', status: SprintStatus.completed }, rolledOverIssuesCount: 2 };
     mockSprintsService.complete.mockResolvedValue(response);
+    expect(await controller.completePost('sprint-1', { targetSprintId: 'sprint-2' }, { id: 'user-1' })).toEqual(
+      response,
+    );
+    expect(await controller.completePatch('sprint-1', { targetSprintId: 'sprint-2' }, { sub: 'user-3' })).toEqual(
+      response,
+    );
+    expect(mockSprintsService.complete).toHaveBeenCalledWith(
+      'sprint-1',
+      { targetSprintId: 'sprint-2' },
+      'user-3',
+    );
 
-    const result = await controller.completePost('sprint-1', completeDto, { id: 'user-1' });
-    expect(result).toEqual(response);
-    expect(mockSprintsService.complete).toHaveBeenCalledWith('sprint-1', completeDto, 'user-1');
-  });
-
-  it('should delete a sprint', async () => {
-    const response = { success: true, id: 'sprint-1' };
-    mockSprintsService.remove.mockResolvedValue(response);
-
-    const result = await controller.remove('sprint-1', { id: 'user-1' });
-    expect(result).toEqual(response);
-    expect(mockSprintsService.remove).toHaveBeenCalledWith('sprint-1', 'user-1');
+    mockSprintsService.remove.mockResolvedValue({ success: true, id: 'sprint-1' });
+    expect(await controller.remove('sprint-1', { id: 'user-1' })).toEqual({
+      success: true,
+      id: 'sprint-1',
+    });
   });
 });

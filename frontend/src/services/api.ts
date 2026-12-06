@@ -389,6 +389,11 @@ export const attachmentsApi = {
     });
 
     if (!response.ok) {
+      if (response.status === 413) {
+        throw new Error(
+          'File exceeds the serverless 4.5 MB upload payload limit. Please upload a smaller file.',
+        );
+      }
       let errorMessage = `Failed to upload attachment (${response.status})`;
       try {
         const errData = await response.json();
@@ -508,9 +513,7 @@ export const notificationsApi = {
   sendSystemAlert: async (data: {
     title: string;
     message: string;
-    targetRole?: string;
-    targetUserId?: string;
-    link?: string;
+    targetUserIds?: string[];
   }): Promise<{ success: boolean; count: number; recipients: string[] }> => {
     return apiRequest<{ success: boolean; count: number; recipients: string[] }>(
       '/notifications/system-alert',
@@ -526,6 +529,35 @@ export const notificationsApi = {
 // ISSUES API SERVICE (IssuesModule Integration)
 // ============================================================================
 
+const ISSUE_STATUS_DISPLAY_MAP: Record<string, string> = {
+  To_Do: 'To Do',
+  In_Progress: 'In Progress',
+  In_Review: 'In Review',
+  Sub_task: 'Sub-task',
+};
+
+const normalizeEnumValue = (val: any): any =>
+  typeof val === 'string' && ISSUE_STATUS_DISPLAY_MAP[val] ? ISSUE_STATUS_DISPLAY_MAP[val] : val;
+
+export const normalizeBackendIssue = (issue: any): any => {
+  if (!issue || typeof issue !== 'object') return issue;
+  return {
+    ...issue,
+    status: normalizeEnumValue(issue.status),
+    type: normalizeEnumValue(issue.type),
+    escalationHistory: Array.isArray(issue.escalationHistory) ? issue.escalationHistory : [],
+    attachments: Array.isArray(issue.attachments) ? issue.attachments : [],
+  };
+};
+
+export const normalizeBackendEpic = (epic: any): Epic => {
+  if (!epic || typeof epic !== 'object') return epic;
+  return {
+    ...epic,
+    status: normalizeEnumValue(epic.status),
+  };
+};
+
 export const issuesApi = {
   /** GET /api/issues - List issues with optional filters */
   listIssues: async (params?: {
@@ -533,43 +565,51 @@ export const issuesApi = {
     status?: string;
     assigneeId?: string;
     search?: string;
+    limit?: number;
   }): Promise<any[]> => {
     const query = new URLSearchParams();
     if (params?.projectId) query.append('projectId', params.projectId);
     if (params?.status) query.append('status', params.status);
     if (params?.assigneeId) query.append('assigneeId', params.assigneeId);
     if (params?.search) query.append('search', params.search);
+    query.append('limit', String(params?.limit ?? 500));
     const qs = query.toString() ? `?${query.toString()}` : '';
-    return apiRequest<any[]>(`/issues${qs}`);
+    const res = await apiRequest<any>(`/issues${qs}`);
+    const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
+    return list.map(normalizeBackendIssue);
   },
 
   /** GET /api/issues/:id - Retrieve single issue by ID */
   getIssue: async (id: string): Promise<any> => {
-    return apiRequest<any>(`/issues/${encodeURIComponent(id)}`);
+    const res = await apiRequest<any>(`/issues/${encodeURIComponent(id)}`);
+    return normalizeBackendIssue(res);
   },
 
   /** POST /api/issues - Create new issue (triggers assignment notification) */
   createIssue: async (data: any): Promise<any> => {
-    return apiRequest<any>('/issues', {
+    const res = await apiRequest<any>('/issues', {
       method: 'POST',
       body: JSON.stringify(data),
     });
+    return normalizeBackendIssue(res);
   },
 
   /** PATCH /api/issues/:id - Update issue details/assignee (triggers assignment notification) */
   updateIssue: async (id: string, data: any): Promise<any> => {
-    return apiRequest<any>(`/issues/${encodeURIComponent(id)}`, {
+    const res = await apiRequest<any>(`/issues/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
     });
+    return normalizeBackendIssue(res);
   },
 
   /** PATCH /api/issues/:id/status - Update issue status (triggers status notification) */
   updateStatus: async (id: string, status: string): Promise<any> => {
-    return apiRequest<any>(`/issues/${encodeURIComponent(id)}/status`, {
+    const res = await apiRequest<any>(`/issues/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     });
+    return normalizeBackendIssue(res);
   },
 
   /** POST /api/issues/:id/escalate - Escalate issue (triggers escalation notification) */
@@ -577,10 +617,11 @@ export const issuesApi = {
     id: string,
     data: { toLevel: string; reason: string; assignedToUserId?: string },
   ): Promise<any> => {
-    return apiRequest<any>(`/issues/${encodeURIComponent(id)}/escalate`, {
+    const res = await apiRequest<any>(`/issues/${encodeURIComponent(id)}/escalate`, {
       method: 'POST',
       body: JSON.stringify(data),
     });
+    return normalizeBackendIssue(res);
   },
 
   /** POST /api/issues/:id/comments - Add comment (triggers comment notification) */
@@ -644,28 +685,33 @@ export const epicsApi = {
     if (params?.status) query.append('status', params.status);
     if (params?.search) query.append('search', params.search);
     const qs = query.toString() ? `?${query.toString()}` : '';
-    return apiRequest<Epic[]>(`/epics${qs}`);
+    const res = await apiRequest<any>(`/epics${qs}`);
+    const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
+    return list.map(normalizeBackendEpic);
   },
 
   /** GET /api/epics/:id - Retrieve single epic by ID */
   getEpic: async (id: string): Promise<Epic> => {
-    return apiRequest<Epic>(`/epics/${encodeURIComponent(id)}`);
+    const res = await apiRequest<Epic>(`/epics/${encodeURIComponent(id)}`);
+    return normalizeBackendEpic(res);
   },
 
   /** POST /api/epics - Create new epic */
   createEpic: async (data: Partial<Epic>): Promise<Epic> => {
-    return apiRequest<Epic>('/epics', {
+    const res = await apiRequest<Epic>('/epics', {
       method: 'POST',
       body: JSON.stringify(data),
     });
+    return normalizeBackendEpic(res);
   },
 
   /** PATCH /api/epics/:id - Update epic */
   updateEpic: async (id: string, data: Partial<Epic>): Promise<Epic> => {
-    return apiRequest<Epic>(`/epics/${encodeURIComponent(id)}`, {
+    const res = await apiRequest<Epic>(`/epics/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
     });
+    return normalizeBackendEpic(res);
   },
 
   /** DELETE /api/epics/:id - Delete epic */
@@ -673,6 +719,30 @@ export const epicsApi = {
     return apiRequest<{ success: boolean; message?: string }>(`/epics/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
+  },
+
+  /** GET /api/epics/:id/issues - Retrieve all issues linked to an epic */
+  getEpicIssues: async (id: string): Promise<any[]> => {
+    const res = await apiRequest<any[]>(`/epics/${encodeURIComponent(id)}/issues`);
+    return Array.isArray(res) ? res.map(normalizeBackendIssue) : [];
+  },
+
+  /** POST /api/epics/:id/issues/:issueId - Link issue to epic */
+  assignIssue: async (id: string, issueId: string): Promise<any> => {
+    const res = await apiRequest<any>(
+      `/epics/${encodeURIComponent(id)}/issues/${encodeURIComponent(issueId)}`,
+      { method: 'POST' },
+    );
+    return normalizeBackendIssue(res);
+  },
+
+  /** DELETE /api/epics/:id/issues/:issueId - Unlink issue from epic */
+  removeIssue: async (id: string, issueId: string): Promise<any> => {
+    const res = await apiRequest<any>(
+      `/epics/${encodeURIComponent(id)}/issues/${encodeURIComponent(issueId)}`,
+      { method: 'DELETE' },
+    );
+    return normalizeBackendIssue(res);
   },
 };
 
@@ -732,6 +802,90 @@ export const sprintsApi = {
       method: 'DELETE',
     });
   },
+
+  /** GET /api/sprints/:id/issues - Retrieve issues belonging to a sprint */
+  getSprintIssues: async (id: string): Promise<any[]> => {
+    const res = await apiRequest<any[]>(`/sprints/${encodeURIComponent(id)}/issues`);
+    return Array.isArray(res) ? res.map(normalizeBackendIssue) : [];
+  },
+
+  /** GET /api/sprints/:id/progress - Retrieve server-calculated sprint delivery metrics */
+  getSprintProgress: async (id: string): Promise<{
+    totalIssues: number;
+    completedIssues: number;
+    openIssues: number;
+    totalStoryPoints: number;
+    completedStoryPoints: number;
+    remainingStoryPoints: number;
+    progressPercentage: number;
+  }> => {
+    return apiRequest(`/sprints/${encodeURIComponent(id)}/progress`);
+  },
+};
+
+// ============================================================================
+// KANBAN API SERVICE (KanbanModule Integration)
+// ============================================================================
+
+export const kanbanApi = {
+  /** GET /api/kanban/columns */
+  getColumns: async (): Promise<Array<{ id: string; title: string; color: string; order: number }>> => {
+    return apiRequest('/kanban/columns');
+  },
+
+  /** GET /api/kanban/board */
+  getBoard: async (params?: {
+    projectId?: string;
+    sprintId?: string;
+    supportLevel?: string;
+    assigneeId?: string;
+    search?: string;
+  }): Promise<{
+    columns: Array<{ id: string; title: string; color: string; order: number }>;
+    issues: any[];
+    groupedIssues: Record<string, any[]>;
+    totalCount: number;
+  }> => {
+    const query = new URLSearchParams();
+    if (params?.projectId) query.append('projectId', params.projectId);
+    if (params?.sprintId) query.append('sprintId', params.sprintId);
+    if (params?.supportLevel) query.append('supportLevel', params.supportLevel);
+    if (params?.assigneeId) query.append('assigneeId', params.assigneeId);
+    if (params?.search) query.append('search', params.search);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await apiRequest<any>(`/kanban/board${qs}`);
+    const normalizedIssues = Array.isArray(res?.issues) ? res.issues.map(normalizeBackendIssue) : [];
+    const grouped: Record<string, any[]> = {};
+    if (res?.groupedIssues && typeof res.groupedIssues === 'object') {
+      for (const [k, v] of Object.entries(res.groupedIssues)) {
+        grouped[k] = Array.isArray(v) ? v.map(normalizeBackendIssue) : [];
+      }
+    }
+    return {
+      columns: Array.isArray(res?.columns) ? res.columns : [],
+      issues: normalizedIssues,
+      groupedIssues: grouped,
+      totalCount: res?.totalCount ?? normalizedIssues.length,
+    };
+  },
+
+  /** PATCH /api/kanban/issues/:id/status */
+  updateStatus: async (id: string, status: string): Promise<any> => {
+    const res = await apiRequest<any>(`/kanban/issues/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    return normalizeBackendIssue(res);
+  },
+
+  /** PATCH /api/kanban/issues/:id/move */
+  moveIssue: async (id: string, data: { status: string; targetSprintId?: string }): Promise<any> => {
+    const res = await apiRequest<any>(`/kanban/issues/${encodeURIComponent(id)}/move`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+    return normalizeBackendIssue(res);
+  },
 };
 
 // ============================================================================
@@ -770,7 +924,18 @@ export const searchApi = {
     if (params.projectId) query.append('projectId', params.projectId);
     if (params.limit) query.append('limit', String(params.limit));
     if (params.page) query.append('page', String(params.page));
-    return apiRequest<SearchResponse>(`/search?${query.toString()}`);
+    const res = await apiRequest<any>(`/search?${query.toString()}`);
+    const payload = res?.data ?? res;
+    const results = Array.isArray(payload?.results)
+      ? payload.results
+      : Array.isArray(res?.results)
+        ? res.results
+        : [];
+    return {
+      query: payload?.query ?? res?.query ?? params.q,
+      total: payload?.total ?? res?.totalCount ?? results.length,
+      results,
+    };
   },
 };
 
@@ -825,8 +990,13 @@ export const savedFiltersApi = {
     return apiRequest<SavedFilter[]>('/saved-filters');
   },
 
+  /** GET /api/saved-filters/:id - Retrieve single saved filter */
+  getFilter: async (id: string): Promise<SavedFilter> => {
+    return apiRequest<SavedFilter>(`/saved-filters/${encodeURIComponent(id)}`);
+  },
+
   /** POST /api/saved-filters - Create a new saved filter */
-  createFilter: async (data: { name: string; filterConfig: Record<string, any>; isGlobal?: boolean }): Promise<SavedFilter> => {
+  createFilter: async (data: { name: string; filters: Record<string, any> }): Promise<SavedFilter> => {
     return apiRequest<SavedFilter>('/saved-filters', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -834,7 +1004,10 @@ export const savedFiltersApi = {
   },
 
   /** PATCH /api/saved-filters/:id - Update an existing saved filter */
-  updateFilter: async (id: string, data: Partial<SavedFilter>): Promise<SavedFilter> => {
+  updateFilter: async (
+    id: string,
+    data: { name?: string; filters?: Record<string, any> },
+  ): Promise<SavedFilter> => {
     return apiRequest<SavedFilter>(`/saved-filters/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
@@ -861,22 +1034,48 @@ export interface SystemHealth {
 }
 
 export interface SystemInfo {
+  appName?: string;
   version: string;
   environment: string;
   database: string;
   uptimeSeconds: number;
+  nodeVersion?: string;
+  platform?: string;
+  memoryRssMb?: number;
   timestamp: string;
 }
 
 export const systemApi = {
   /** GET /api/system/health - Public health & database connectivity check */
   getHealth: async (): Promise<SystemHealth> => {
-    return apiRequest<SystemHealth>('/system/health');
+    const res = await apiRequest<any>('/system/health');
+    const dbStatus =
+      res?.services?.database?.status === 'up' || res?.database === 'connected'
+        ? 'connected'
+        : 'disconnected';
+    return {
+      status: res?.status || 'ok',
+      database: dbStatus,
+      uptimeSeconds: typeof res?.uptime === 'number' ? res.uptime : (res?.uptimeSeconds ?? 0),
+      timestamp: res?.timestamp || new Date().toISOString(),
+    };
   },
 
   /** GET /api/system/info - Runtime metadata and telemetry */
   getInfo: async (): Promise<SystemInfo> => {
-    return apiRequest<SystemInfo>('/system/info');
+    const res = await apiRequest<any>('/system/info');
+    const d = res?.data ?? res;
+    return {
+      appName: d?.application?.name ?? 'Inbox Ticketing API',
+      version: d?.application?.version ?? d?.version ?? '0.0.1',
+      environment: d?.application?.environment ?? d?.environment ?? 'unknown',
+      database: d?.database?.connectionStatus ?? d?.database ?? 'unknown',
+      uptimeSeconds: d?.runtime?.uptimeSeconds ?? d?.uptimeSeconds ?? 0,
+      nodeVersion: d?.runtime?.nodeVersion,
+      platform: d?.runtime?.platform,
+      memoryRssMb: d?.runtime?.memory?.rssMb,
+      timestamp: d?.timestamp ?? new Date().toISOString(),
+    };
   },
 
   /** GET /api/system/export - Full JSON database snapshot (Admin only) */

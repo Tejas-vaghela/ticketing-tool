@@ -36,5 +36,26 @@ describe('SLABadge Component', () => {
     const badge = document.getElementById('sla-INB-101');
     expect(badge).not.toBeNull();
   });
+
+  it('should render At Risk and Breached SLA states with small sizing', () => {
+    const atRiskIssue: Issue = {
+      ...mockIssue,
+      id: 'INB-102',
+      createdDate: new Date(Date.now() - 22.5 * 3600_000).toISOString(),
+      firstRespondedAt: new Date(Date.now() - 21.5 * 3600_000).toISOString(),
+      resolutionSLAHours: 24,
+    };
+    render(<SLABadge issue={atRiskIssue} size="sm" showDetails={true} />);
+    expect(screen.getByText('At Risk')).toBeTruthy();
+
+    const breachedIssue: Issue = {
+      ...mockIssue,
+      id: 'INB-103',
+      createdDate: new Date(Date.now() - 30 * 3600_000).toISOString(),
+      resolutionSLAHours: 24,
+    };
+    render(<SLABadge issue={breachedIssue} size="md" showDetails={true} />);
+    expect(screen.getByText('Breached')).toBeTruthy();
+  });
 });
 

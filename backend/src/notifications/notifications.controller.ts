@@ -15,6 +15,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Notification, UserRole } from '@prisma/client';
+import { SendSystemAlertDto } from './dto/send-system-alert.dto';
 
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
@@ -73,7 +74,7 @@ export class NotificationsController {
   @Roles(UserRole.Admin)
   @HttpCode(HttpStatus.OK)
   async sendSystemAlert(
-    @Body() dto: { title: string; message: string; targetUserIds?: string[] },
+    @Body() dto: SendSystemAlertDto,
     @CurrentUser() user: { id: string },
   ) {
     return this.notificationsService.sendSystemAlert(dto, user.id);

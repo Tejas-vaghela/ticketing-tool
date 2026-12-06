@@ -12,7 +12,10 @@ import {
   Sparkles,
   Calendar,
   MoreHorizontal,
-  ChevronRight
+  ChevronRight,
+  History,
+  Link2,
+  Unlink
 } from 'lucide-react';
 import { TypeBadge } from '../components/common/TypeBadge';
 import { SupportBadge } from '../components/common/SupportBadge';
@@ -20,19 +23,95 @@ import { PriorityBadge } from '../components/common/PriorityBadge';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { SLABadge } from '../components/common/SLABadge';
 import { CreateIssueModal } from '../components/issue/CreateIssueModal';
+import { projectsApi, epicsApi, activityApi } from '../services/api';
+import { ActivityEvent, Issue, Project } from '../types';
 
 export const ProjectDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { projects, issues, epics, sprints, users, createEpic } = useApp();
+  const { projects, issues, epics, sprints, users, createEpic, updateIssue, addToast } = useApp();
 
-  const project = projects.find(p => p.id === id);
+  const [remoteProject, setRemoteProject] = useState<Project | null>(null);
+  const [projectActivity, setProjectActivity] = useState<ActivityEvent[]>([]);
+  const [loadingActivity, setLoadingActivity] = useState(false);
+  const [managingEpicId, setManagingEpicId] = useState<string | null>(null);
+  const [epicIssuesMap, setEpicIssuesMap] = useState<Record<string, Issue[]>>({});
+  const [selectedLinkIssueId, setSelectedLinkIssueId] = useState<string>('');
+
+  const project = projects.find(p => p.id === id) || remoteProject || undefined;
   const [isCreateEpicOpen, setIsCreateEpicOpen] = useState(false);
   const [newEpicName, setNewEpicName] = useState('');
   const [newEpicColor, setNewEpicColor] = useState('#3b82f6');
   const [newEpicSummary, setNewEpicSummary] = useState('');
 
   const [isCreateIssueOpen, setIsCreateIssueOpen] = useState(false);
+
+  React.useEffect(() => {
+    if (!id) return;
+    let active = true;
+    projectsApi
+      .getProject(id)
+      .then(res => {
+        if (active && res && res.id) setRemoteProject(res);
+      })
+      .catch(() => {});
+
+    setLoadingActivity(true);
+    activityApi
+      .getProjectActivity(id)
+      .then(list => {
+        if (active && Array.isArray(list)) setProjectActivity(list);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingActivity(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [id, issues.length]);
+
+  const handleToggleManageEpic = async (epicId: string) => {
+    if (managingEpicId === epicId) {
+      setManagingEpicId(null);
+      return;
+    }
+    setManagingEpicId(epicId);
+    setSelectedLinkIssueId('');
+    try {
+      const list = await epicsApi.getEpicIssues(epicId);
+      setEpicIssuesMap(prev => ({ ...prev, [epicId]: list }));
+    } catch {
+      // Fallback to local issues filtered by epicId
+    }
+  };
+
+  const handleLinkIssueToEpic = async (epicId: string) => {
+    if (!selectedLinkIssueId) return;
+    try {
+      await epicsApi.assignIssue(epicId, selectedLinkIssueId);
+      updateIssue(selectedLinkIssueId, { epicId });
+      const list = await epicsApi.getEpicIssues(epicId);
+      setEpicIssuesMap(prev => ({ ...prev, [epicId]: list }));
+      setSelectedLinkIssueId('');
+      addToast('Issue Linked', 'Ticket linked to epic.', 'success');
+    } catch (err: any) {
+      addToast('Link Failed', err?.message || 'Unable to link ticket to epic.', 'error');
+    }
+  };
+
+  const handleUnlinkIssueFromEpic = async (epicId: string, issueId: string) => {
+    try {
+      await epicsApi.removeIssue(epicId, issueId);
+      updateIssue(issueId, { epicId: undefined });
+      const list = await epicsApi.getEpicIssues(epicId);
+      setEpicIssuesMap(prev => ({ ...prev, [epicId]: list }));
+      addToast('Issue Unlinked', 'Ticket unlinked from epic.', 'info');
+    } catch (err: any) {
+      addToast('Unlink Failed', err?.message || 'Unable to unlink ticket from epic.', 'error');
+    }
+  };
 
   if (!project) {
     return (
@@ -217,20 +296,32 @@ export const ProjectDetailPage: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
             {projectEpics.map(epic => {
-              const epicIssues = projectIssues.filter(i => i.epicId === epic.id);
+              const epicIssues = epicIssuesMap[epic.id] || projectIssues.filter(i => i.epicId === epic.id);
+              const unlinkedProjectIssues = projectIssues.filter(i => i.epicId !== epic.id);
+              const isManaging = managingEpicId === epic.id;
               return (
                 <div
                   key={epic.id}
                   className="p-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-850/50 space-y-2"
                 >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full"
-                      style={{ backgroundColor: epic.color }}
-                    />
-                    <h3 className="text-xs font-bold text-zinc-900 dark:text-zinc-100 truncate">
-                      {epic.name}
-                    </h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: epic.color }}
+                      />
+                      <h3 className="text-xs font-bold text-zinc-900 dark:text-zinc-100 truncate">
+                        {epic.name}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleManageEpic(epic.id)}
+                      className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 shrink-0"
+                    >
+                      <Link2 size={11} />
+                      <span>{isManaging ? 'Close' : 'Issues'}</span>
+                    </button>
                   </div>
                   {epic.summary && (
                     <p className="text-[11px] text-zinc-500 line-clamp-2">{epic.summary}</p>
@@ -238,6 +329,50 @@ export const ProjectDetailPage: React.FC = () => {
                   <div className="text-[10px] font-mono text-zinc-400">
                     {epicIssues.length} assigned issues
                   </div>
+
+                  {isManaging && (
+                    <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+                      <div className="flex gap-1.5">
+                        <select
+                          value={selectedLinkIssueId}
+                          onChange={e => setSelectedLinkIssueId(e.target.value)}
+                          className="flex-1 text-[11px] rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1"
+                        >
+                          <option value="">Link issue to epic...</option>
+                          {unlinkedProjectIssues.map(pi => (
+                            <option key={pi.id} value={pi.id}>
+                              {pi.id} — {pi.title}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!selectedLinkIssueId}
+                          onClick={() => handleLinkIssueToEpic(epic.id)}
+                          className="px-2 py-1 rounded bg-blue-600 text-white text-[11px] font-semibold disabled:opacity-40"
+                        >
+                          Link
+                        </button>
+                      </div>
+                      <div className="space-y-1 max-h-32 overflow-y-auto">
+                        {epicIssues.map(ei => (
+                          <div key={ei.id} className="flex items-center justify-between text-[11px] bg-white dark:bg-zinc-900 px-2 py-1 rounded border border-zinc-100 dark:border-zinc-800">
+                            <span className="truncate font-mono text-zinc-700 dark:text-zinc-300">
+                              {ei.id}: {ei.title}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleUnlinkIssueFromEpic(epic.id, ei.id)}
+                              className="text-zinc-400 hover:text-rose-600 ml-1 shrink-0"
+                              title="Unlink from epic"
+                            >
+                              <Unlink size={11} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -298,6 +433,40 @@ export const ProjectDetailPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Project Activity History */}
+      <div className="p-6 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-xs space-y-3">
+        <div className="flex items-center gap-2">
+          <History size={16} className="text-purple-500" />
+          <h2 className="text-xs font-bold text-zinc-800 dark:text-zinc-200 uppercase tracking-wider">
+            Project Activity History ({projectActivity.length})
+          </h2>
+        </div>
+        {loadingActivity ? (
+          <p className="text-xs text-zinc-400">Loading project audit history...</p>
+        ) : projectActivity.length === 0 ? (
+          <p className="text-xs text-zinc-400 italic">No activity recorded yet for this project.</p>
+        ) : (
+          <div className="divide-y divide-zinc-100 dark:divide-zinc-800 max-h-72 overflow-y-auto">
+            {projectActivity.slice(0, 25).map(evt => {
+              const actor = users.find(u => u.id === evt.userId);
+              return (
+                <div key={evt.id} className="py-2.5 flex items-center justify-between text-xs gap-3">
+                  <div className="min-w-0">
+                    <span className="font-semibold text-zinc-800 dark:text-zinc-200">
+                      {actor?.name || evt.userId}
+                    </span>{' '}
+                    <span className="text-zinc-500 dark:text-zinc-400">{evt.details || evt.action}</span>
+                  </div>
+                  <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                    {new Date(evt.timestamp).toLocaleString()}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Create Epic Modal */}

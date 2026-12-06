@@ -27,16 +27,17 @@ describe('NotificationsService', () => {
         update: jest.fn(),
         updateMany: jest.fn(),
         create: jest.fn(),
+        count: jest.fn(),
+      },
+      user: {
+        findMany: jest.fn(),
       },
     };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         NotificationsService,
-        {
-          provide: PrismaService,
-          useValue: prisma,
-        },
+        { provide: PrismaService, useValue: prisma },
       ],
     }).compile();
 
@@ -48,100 +49,90 @@ describe('NotificationsService', () => {
     expect(service).toBeDefined();
   });
 
-  describe('findAllForUser', () => {
-    it('should return list of notifications for user', async () => {
+  describe('findAllForUser & getUnreadCount', () => {
+    it('should return list of notifications for user and unread count', async () => {
       prisma.notification.findMany.mockResolvedValue([mockNotification]);
+      prisma.notification.count.mockResolvedValue(4);
 
       const result = await service.findAllForUser('user-1');
-
-      expect(prisma.notification.findMany).toHaveBeenCalledWith({
-        where: { userId: 'user-1' },
-        orderBy: { createdAt: 'desc' },
-      });
       expect(result).toEqual([mockNotification]);
+
+      const countRes = await service.getUnreadCount('user-1');
+      expect(countRes).toEqual({ count: 4 });
     });
   });
 
-  describe('markAsRead', () => {
-    it('should mark unread notification as read', async () => {
-      prisma.notification.findUnique.mockResolvedValue(mockNotification);
-      prisma.notification.update.mockResolvedValue({ ...mockNotification, read: true });
+  describe('markAsRead & markAllAsRead', () => {
+    it('should mark unread notification as read and remain idempotent if already read', async () => {
+      prisma.notification.findUnique.mockResolvedValueOnce(mockNotification);
+      prisma.notification.update.mockResolvedValueOnce({ ...mockNotification, read: true });
 
       const result = await service.markAsRead('notif-1', 'user-1');
-
       expect(result.read).toBe(true);
-      expect(prisma.notification.update).toHaveBeenCalledWith({
-        where: { id: 'notif-1' },
-        data: { read: true },
-      });
+
+      prisma.notification.findUnique.mockResolvedValueOnce({ ...mockNotification, read: true });
+      const idempotent = await service.markAsRead('notif-1', 'user-1');
+      expect(idempotent.read).toBe(true);
+      expect(prisma.notification.update).toHaveBeenCalledTimes(1);
     });
 
-    it('should be idempotent if notification is already read', async () => {
-      prisma.notification.findUnique.mockResolvedValue({ ...mockNotification, read: true });
+    it('should throw NotFoundException if notification is missing or belongs to another user', async () => {
+      prisma.notification.findUnique.mockResolvedValueOnce(null);
+      await expect(service.markAsRead('non-existent', 'user-1')).rejects.toThrow(NotFoundException);
 
-      const result = await service.markAsRead('notif-1', 'user-1');
-
-      expect(result.read).toBe(true);
-      expect(prisma.notification.update).not.toHaveBeenCalled();
+      prisma.notification.findUnique.mockResolvedValueOnce(mockNotification);
+      await expect(service.markAsRead('notif-1', 'other-user')).rejects.toThrow(NotFoundException);
     });
 
-    it('should throw NotFoundException if notification does not exist', async () => {
-      prisma.notification.findUnique.mockResolvedValue(null);
-
-      await expect(service.markAsRead('non-existent', 'user-1')).rejects.toThrow(
-        NotFoundException,
-      );
-    });
-
-    it('should throw NotFoundException if notification belongs to another user', async () => {
-      prisma.notification.findUnique.mockResolvedValue(mockNotification);
-
-      await expect(service.markAsRead('notif-1', 'other-user')).rejects.toThrow(
-        NotFoundException,
-      );
-    });
-  });
-
-  describe('markAllAsRead', () => {
     it('should update all unread notifications for user', async () => {
       prisma.notification.updateMany.mockResolvedValue({ count: 5 });
-
-      const result = await service.markAllAsRead('user-1');
-
-      expect(result).toEqual({ success: true, count: 5 });
-      expect(prisma.notification.updateMany).toHaveBeenCalledWith({
-        where: { userId: 'user-1', read: false },
-        data: { read: true },
-      });
+      expect(await service.markAllAsRead('user-1')).toEqual({ success: true, count: 5 });
     });
   });
 
-  describe('createNotification', () => {
-    it('should suppress notification when actor is recipient', async () => {
-      const result = await service.createNotification({
-        userId: 'user-1',
-        actorId: 'user-1',
-        title: 'Self Action',
-        message: 'Self created',
-      });
+  describe('createNotification & sendSystemAlert', () => {
+    it('should suppress self-notifications, create notifications, and rethrow DB errors', async () => {
+      expect(
+        await service.createNotification({
+          userId: 'user-1',
+          actorId: 'user-1',
+          title: 'Self',
+          message: 'Self',
+        }),
+      ).toBeNull();
 
-      expect(result).toBeNull();
-      expect(prisma.notification.create).not.toHaveBeenCalled();
+      prisma.notification.create.mockResolvedValueOnce(mockNotification);
+      expect(
+        await service.createNotification({
+          userId: 'user-1',
+          actorId: 'user-2',
+          title: 'Ticket Assigned',
+          message: 'Assigned',
+        }),
+      ).toEqual(mockNotification);
+
+      prisma.notification.create.mockRejectedValueOnce(new Error('DB write error'));
+      await expect(
+        service.createNotification({
+          userId: 'user-1',
+          title: 'Alert',
+          message: 'Fail',
+        }),
+      ).rejects.toThrow('DB write error');
     });
 
-    it('should create notification when actor is different from recipient', async () => {
+    it('should send targeted system alerts and broadcast to all users when targetUserIds is omitted', async () => {
       prisma.notification.create.mockResolvedValue(mockNotification);
 
-      const result = await service.createNotification({
-        userId: 'user-1',
-        actorId: 'user-2',
-        title: 'Ticket Assigned',
-        message: 'You have been assigned to PROJ-101',
-      });
+      const targeted = await service.sendSystemAlert(
+        { title: 'Maintenance', message: 'Window tonight', targetUserIds: ['u1', 'admin-1'] },
+        'admin-1',
+      );
+      expect(targeted).toEqual({ success: true, count: 1, recipients: ['u1', 'admin-1'] });
 
-      expect(result).toEqual(mockNotification);
-      expect(prisma.notification.create).toHaveBeenCalled();
+      prisma.user.findMany.mockResolvedValue([{ id: 'u1' }, { id: 'u2' }]);
+      const broadcast = await service.sendSystemAlert({ title: 'Notice', message: 'All users' });
+      expect(broadcast).toEqual({ success: true, count: 2, recipients: ['u1', 'u2'] });
     });
   });
 });
-

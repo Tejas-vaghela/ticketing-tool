@@ -87,6 +87,37 @@ describe('ActivityService', () => {
       await expect(service.getFeed({ issueId: 'INB-99999' })).rejects.toThrow(NotFoundException);
     });
 
+    it('should filter by valid projectId, issueId, userId, action and support offset page pagination', async () => {
+      mockPrisma.project.findFirst.mockResolvedValue({ id: 'proj-1' });
+      mockPrisma.issue.findUnique.mockResolvedValue({ id: 'INB-1001' });
+      mockPrisma.activityEvent.count.mockResolvedValue(5);
+      mockPrisma.activityEvent.findMany.mockResolvedValue([{ id: 'act-1' }, { id: 'act-2' }]);
+
+      const result = await service.getFeed({
+        projectId: 'INB',
+        issueId: 'INB-1001',
+        userId: 'user-1',
+        action: 'updated',
+        page: 2,
+        limit: 2,
+      });
+
+      expect(result.hasMore).toBe(true);
+      expect(result.nextCursor).toBeNull();
+      expect(mockPrisma.activityEvent.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          skip: 2,
+          take: 2,
+          where: {
+            projectId: 'proj-1',
+            issueId: 'INB-1001',
+            userId: 'user-1',
+            action: 'updated',
+          },
+        }),
+      );
+    });
+
     it('should apply keyset cursor pagination correctly', async () => {
       const mockItems = [
         { id: 'act-1', timestamp: new Date() },

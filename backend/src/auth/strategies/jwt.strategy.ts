@@ -34,10 +34,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('Invalid or malformed token claims.');
     }
 
+    let userFoundInDb = false;
     try {
       const user = await this.prisma.user.findUnique({
         where: { id: payload.sub },
       });
+      userFoundInDb = true;
 
       if (user) {
         // Strip sensitive password field before returning
@@ -45,10 +47,14 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         return safeUser;
       }
     } catch {
-      // If database is not reachable, fall back to token payload
+      // If database is not reachable, fall back to token payload below
     }
 
-    // Return the authenticated claims payload
+    if (userFoundInDb) {
+      throw new UnauthorizedException('User account no longer exists.');
+    }
+
+    // Return the authenticated claims payload only when database is unreachable
     return {
       id: payload.sub,
       email: payload.email,

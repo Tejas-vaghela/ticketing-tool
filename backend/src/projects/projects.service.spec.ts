@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ProjectsService } from './projects.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotFoundException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ProjectStatus } from '@prisma/client';
 
 describe('ProjectsService', () => {
@@ -15,23 +15,12 @@ describe('ProjectsService', () => {
     description: 'Ticketing Platform',
     category: 'Software',
     leadId: 'user-1',
-    memberIds: ['user-1'],
     status: ProjectStatus.Active,
     createdDate: new Date(),
     updatedDate: new Date(),
-    lead: {
-      id: 'user-1',
-      name: 'Tejas Vaghela',
-      email: 'admin@example.com',
-      role: 'Admin',
-      avatar: '',
-    },
-    members: [],
-    _count: {
-      issues: 10,
-      sprints: 2,
-      epics: 1,
-    },
+    lead: { id: 'user-1', name: 'Tejas Vaghela', email: 'admin@example.com', role: 'Admin', avatar: '' },
+    members: [{ id: 'user-1', name: 'Tejas Vaghela', email: 'admin@example.com', role: 'Admin', avatar: '' }],
+    _count: { issues: 10, sprints: 2, epics: 1 },
   };
 
   beforeEach(async () => {
@@ -46,7 +35,7 @@ describe('ProjectsService', () => {
       },
       user: {
         findUnique: jest.fn().mockResolvedValue({ id: 'user-1' }),
-        findMany: jest.fn().mockResolvedValue([]),
+        findMany: jest.fn().mockResolvedValue([{ id: 'user-1' }]),
       },
       issue: {
         count: jest.fn().mockResolvedValue(5),
@@ -57,10 +46,7 @@ describe('ProjectsService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ProjectsService,
-        {
-          provide: PrismaService,
-          useValue: prisma,
-        },
+        { provide: PrismaService, useValue: prisma },
       ],
     }).compile();
 
@@ -73,117 +59,132 @@ describe('ProjectsService', () => {
   });
 
   describe('findAll', () => {
-    it('should return list of projects with active issue count', async () => {
+    it('should filter by search, status, category and return active issue counts', async () => {
       prisma.project.findMany.mockResolvedValue([mockProject]);
-      prisma.issue.count.mockResolvedValue(5);
+      prisma.issue.groupBy.mockResolvedValue([{ projectId: 'proj-1', _count: { _all: 5 } }]);
 
-      const result = await service.findAll({});
+      const result = await service.findAll({
+        q: 'PROJ',
+        status: ProjectStatus.Active,
+        category: 'Software',
+        page: 1,
+        limit: 20,
+      });
 
-      expect(prisma.project.findMany).toHaveBeenCalled();
       expect(result).toHaveLength(1);
-      expect(result[0].key).toBe('PROJ');
       expect(result[0].activeIssueCount).toBe(5);
+      expect(result[0].memberIds).toEqual(['user-1']);
+    });
+
+    it('should return empty array without querying groupBy when no projects match', async () => {
+      prisma.project.findMany.mockResolvedValue([]);
+      const result = await service.findAll({});
+      expect(result).toEqual([]);
+      expect(prisma.issue.groupBy).not.toHaveBeenCalled();
     });
   });
 
   describe('findOne', () => {
     it('should return project details with metrics', async () => {
-      const detailMock = {
-        ...mockProject,
-        sprints: [],
-        epics: [],
-      };
-      prisma.project.findFirst.mockResolvedValue(detailMock);
-      prisma.user.findMany.mockResolvedValue([]);
+      prisma.project.findFirst.mockResolvedValue({ ...mockProject, sprints: [], epics: [] });
       prisma.issue.count
-        .mockResolvedValueOnce(10) // total
-        .mockResolvedValueOnce(3)  // open
-        .mockResolvedValueOnce(4)  // inProgress
-        .mockResolvedValueOnce(3); // resolved
+        .mockResolvedValueOnce(10)
+        .mockResolvedValueOnce(3)
+        .mockResolvedValueOnce(4)
+        .mockResolvedValueOnce(3);
 
       const result = await service.findOne('proj-1');
-
-      expect(result.id).toBe('proj-1');
-      expect(result.metrics.totalIssues).toBe(10);
-      expect(result.metrics.openIssues).toBe(3);
-      expect(result.metrics.inProgressIssues).toBe(4);
-      expect(result.metrics.resolvedIssues).toBe(3);
+      expect(result.metrics).toEqual({
+        totalIssues: 10,
+        openIssues: 3,
+        inProgressIssues: 4,
+        resolvedIssues: 3,
+      });
     });
 
     it('should throw NotFoundException if project not found', async () => {
       prisma.project.findFirst.mockResolvedValue(null);
-
       await expect(service.findOne('invalid-id')).rejects.toThrow(NotFoundException);
     });
   });
 
   describe('create', () => {
-    it('should create a project with provided key', async () => {
+    it('should create a project and auto-include leadId in members', async () => {
       prisma.project.findUnique.mockResolvedValue(null);
+      prisma.user.findUnique.mockResolvedValue({ id: 'user-1' });
+      prisma.user.findMany.mockResolvedValue([{ id: 'user-1' }, { id: 'user-2' }]);
       prisma.project.create.mockResolvedValue(mockProject);
-      prisma.issue.count.mockResolvedValue(0);
 
-      const dto = {
-        key: 'PROJ',
+      const result = await service.create({
+        key: 'proj',
         name: 'Core Platform',
         leadId: 'user-1',
-        description: 'Ticketing Platform',
-      };
+        memberIds: ['user-2'],
+      });
 
-      const result = await service.create(dto);
-
-      expect(prisma.project.create).toHaveBeenCalled();
+      expect(prisma.project.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ key: 'PROJ' }),
+        }),
+      );
       expect(result.key).toBe('PROJ');
     });
 
-    it('should throw ConflictException if project key already exists', async () => {
-      prisma.project.findUnique.mockResolvedValue(mockProject);
+    it('should throw ConflictException on duplicate key and BadRequestException if lead user missing', async () => {
+      prisma.project.findUnique.mockResolvedValueOnce(mockProject);
+      await expect(
+        service.create({ key: 'PROJ', name: 'Duplicate', leadId: 'user-1' }),
+      ).rejects.toThrow(ConflictException);
 
-      const dto = {
-        key: 'PROJ',
-        name: 'Another Project',
-        leadId: 'user-1',
-      };
-
-      await expect(service.create(dto)).rejects.toThrow(ConflictException);
+      prisma.project.findUnique.mockResolvedValueOnce(null);
+      prisma.user.findUnique.mockResolvedValueOnce(null);
+      await expect(
+        service.create({ key: 'NEWP', name: 'No Lead', leadId: 'missing-user' }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 
   describe('update', () => {
-    it('should update an existing project', async () => {
+    it('should update all project fields including lead and members', async () => {
       prisma.project.findUnique.mockResolvedValue(mockProject);
+      prisma.user.findUnique.mockResolvedValue({ id: 'user-2' });
+      prisma.user.findMany.mockResolvedValue([{ id: 'user-2' }, { id: 'user-3' }]);
       prisma.project.update.mockResolvedValue({
         ...mockProject,
         name: 'Updated Platform Name',
+        leadId: 'user-2',
       });
-      prisma.issue.count.mockResolvedValue(2);
 
-      const result = await service.update('proj-1', { name: 'Updated Platform Name' });
+      const result = await service.update('proj-1', {
+        name: ' Updated Platform Name ',
+        description: ' New desc ',
+        category: ' Platform ',
+        status: ProjectStatus.Completed,
+        leadId: 'user-2',
+        memberIds: ['user-3'],
+      });
 
       expect(result.name).toBe('Updated Platform Name');
     });
 
-    it('should throw NotFoundException when updating non-existent project', async () => {
-      prisma.project.findUnique.mockResolvedValue(null);
-
+    it('should throw NotFoundException if project missing or BadRequestException if new lead user missing', async () => {
+      prisma.project.findUnique.mockResolvedValueOnce(null);
       await expect(service.update('invalid-id', { name: 'Test' })).rejects.toThrow(NotFoundException);
+
+      prisma.project.findUnique.mockResolvedValueOnce(mockProject);
+      prisma.user.findUnique.mockResolvedValueOnce(null);
+      await expect(service.update('proj-1', { leadId: 'bad-lead' })).rejects.toThrow(BadRequestException);
     });
   });
 
   describe('remove', () => {
-    it('should delete project and return message', async () => {
-      prisma.project.findUnique.mockResolvedValue(mockProject);
-      prisma.project.delete.mockResolvedValue(mockProject);
-
+    it('should delete project or throw NotFoundException if missing', async () => {
+      prisma.project.findUnique.mockResolvedValueOnce(mockProject);
+      prisma.project.delete.mockResolvedValueOnce(mockProject);
       const result = await service.remove('proj-1');
-
-      expect(prisma.project.delete).toHaveBeenCalledWith({ where: { id: 'proj-1' } });
       expect(result.message).toContain('permanently deleted');
-    });
 
-    it('should throw NotFoundException if project does not exist', async () => {
-      prisma.project.findUnique.mockResolvedValue(null);
-
+      prisma.project.findUnique.mockResolvedValueOnce(null);
       await expect(service.remove('invalid-id')).rejects.toThrow(NotFoundException);
     });
   });

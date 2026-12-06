@@ -17,6 +17,7 @@ import { PriorityBadge } from '../components/common/PriorityBadge';
 import { TypeBadge } from '../components/common/TypeBadge';
 import { SLABadge } from '../components/common/SLABadge';
 import { IssueStatus, Issue, SupportLevel } from '../types';
+import { kanbanApi } from '../services/api';
 import { CreateIssueModal } from '../components/issue/CreateIssueModal';
 import { EscalateModal } from '../components/issue/EscalateModal';
 
@@ -25,6 +26,7 @@ const COLUMNS: { id: IssueStatus; title: string; color: string }[] = [
   { id: 'In Progress', title: 'In Progress', color: 'border-indigo-400 dark:border-indigo-600' },
   { id: 'In Review', title: 'In Review', color: 'border-amber-400 dark:border-amber-600' },
   { id: 'Testing', title: 'Testing / QA', color: 'border-cyan-400 dark:border-cyan-600' },
+  { id: 'Blocked', title: 'Blocked', color: 'border-rose-400 dark:border-rose-600' },
   { id: 'Resolved', title: 'Resolved', color: 'border-emerald-400 dark:border-emerald-600' },
   { id: 'Closed', title: 'Closed', color: 'border-zinc-300 dark:border-zinc-700' },
 ];
@@ -47,9 +49,36 @@ export const KanbanBoard: React.FC = () => {
 
   // Dragging state
   const [draggedIssueId, setDraggedIssueId] = useState<string | null>(null);
+  const [serverBoardIssues, setServerBoardIssues] = useState<Issue[] | null>(null);
 
-  // Filtered Issues
+  React.useEffect(() => {
+    let active = true;
+    async function loadBoard() {
+      try {
+        const board = await kanbanApi.getBoard({
+          ...(selectedProjectId !== 'ALL' ? { projectId: selectedProjectId } : {}),
+          ...(selectedSprintId !== 'ALL' ? { sprintId: selectedSprintId } : {}),
+          ...(selectedSupportLevel !== 'ALL' ? { supportLevel: selectedSupportLevel } : {}),
+          ...(selectedAssignee !== 'ALL' ? { assigneeId: selectedAssignee } : {}),
+          ...(searchQuery.trim() ? { search: searchQuery.trim() } : {}),
+        });
+        if (active && Array.isArray(board.issues)) {
+          setServerBoardIssues(board.issues);
+        }
+      } catch (err) {
+        console.warn('[KanbanBoard] Falling back to local board filter:', err);
+        if (active) setServerBoardIssues(null);
+      }
+    }
+    loadBoard();
+    return () => {
+      active = false;
+    };
+  }, [selectedProjectId, selectedSprintId, selectedSupportLevel, selectedAssignee, searchQuery, issues.length]);
+
+  // Filtered Issues (prefer authoritative backend Kanban board when available)
   const filteredIssues = useMemo(() => {
+    if (serverBoardIssues) return serverBoardIssues;
     return issues.filter(issue => {
       if (selectedProjectId !== 'ALL' && issue.projectId !== selectedProjectId) return false;
       if (selectedSprintId !== 'ALL') {
@@ -85,7 +114,13 @@ export const KanbanBoard: React.FC = () => {
     e.preventDefault();
     const issueId = e.dataTransfer.getData('text/plain') || draggedIssueId;
     if (issueId) {
+      setServerBoardIssues(prev =>
+        prev ? prev.map(i => (i.id === issueId ? { ...i, status: targetStatus } : i)) : prev,
+      );
       updateIssue(issueId, { status: targetStatus });
+      kanbanApi.updateStatus(issueId, targetStatus).catch(err => {
+        console.warn('[KanbanBoard] Backend status transition warning:', err);
+      });
     }
     setDraggedIssueId(null);
   };
@@ -205,7 +240,7 @@ export const KanbanBoard: React.FC = () => {
       </div>
 
       {/* Board Columns Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5 items-start">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3 items-start">
         {COLUMNS.map(col => {
           // Issues in this status (or map Open to To Do for display simplicity)
           const colIssues = filteredIssues.filter(i => {

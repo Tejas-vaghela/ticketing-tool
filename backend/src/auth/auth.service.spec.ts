@@ -130,6 +130,25 @@ describe('AuthService', () => {
         service.login({ emailOrId: 'nonexistent@test.com', password: 'any' }),
       ).rejects.toThrow(UnauthorizedException);
     });
+
+    it('should authenticate legacy plaintext password in DB and fallback to seed user when DB query fails', async () => {
+      mockPrisma.user.findFirst.mockResolvedValueOnce({
+        id: 'user-plain',
+        email: 'plain@test.com',
+        password: 'legacy-password',
+        role: UserRole.Developer,
+        status: UserStatus.Active,
+      });
+      const plainRes = await service.login({ emailOrId: 'plain@test.com', password: 'legacy-password' });
+      expect(plainRes.user.id).toBe('user-plain');
+
+      mockPrisma.user.findFirst.mockRejectedValueOnce(new Error('DB connection lost'));
+      const seedRes = await service.login({
+        emailOrId: 'tejas@inbox.GoldMine.io',
+        password: 'admin123',
+      });
+      expect(seedRes.user.id).toBe('user-1');
+    });
   });
 
   describe('getMe', () => {
@@ -145,9 +164,12 @@ describe('AuthService', () => {
       expect(user.id).toBe('user-1');
     });
 
-    it('should throw UnauthorizedException if user not found anywhere', async () => {
-      mockPrisma.user.findUnique.mockResolvedValue(null);
+    it('should fallback to seed user if DB lookup throws and reject unknown ID', async () => {
+      mockPrisma.user.findUnique.mockRejectedValueOnce(new Error('DB timeout'));
+      const seedUser = await service.getMe('user-1');
+      expect(seedUser.id).toBe('user-1');
 
+      mockPrisma.user.findUnique.mockResolvedValueOnce(null);
       await expect(service.getMe('user-unknown-999')).rejects.toThrow(UnauthorizedException);
     });
   });

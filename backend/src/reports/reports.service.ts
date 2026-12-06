@@ -43,8 +43,11 @@ export class ReportsService {
 
     const statusCounts: Record<string, number> = {
       Open: 0,
+      To_Do: 0,
       In_Progress: 0,
-      Under_Review: 0,
+      In_Review: 0,
+      Testing: 0,
+      Blocked: 0,
       Resolved: 0,
       Closed: 0,
     };

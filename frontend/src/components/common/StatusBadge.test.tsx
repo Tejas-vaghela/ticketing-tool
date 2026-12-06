@@ -32,10 +32,20 @@ describe('StatusBadge Component', () => {
     expect(el).not.toBeNull();
   });
 
-  it('should apply small size classes when size="sm"', () => {
-    render(<StatusBadge status="To Do" size="sm" />);
+  it('should apply small size classes when size="sm" and cover remaining statuses', () => {
+    render(
+      <>
+        <StatusBadge status="To Do" size="sm" />
+        <StatusBadge status="In Review" />
+        <StatusBadge status="Testing" />
+        <StatusBadge status="Blocked" />
+      </>,
+    );
     const el = document.getElementById('status-to-do');
     expect(el?.className).toContain('text-[10px]');
+    expect(document.getElementById('status-in-review')).not.toBeNull();
+    expect(document.getElementById('status-testing')).not.toBeNull();
+    expect(document.getElementById('status-blocked')).not.toBeNull();
   });
 });
 

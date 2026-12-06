@@ -213,6 +213,10 @@ export class SprintsService {
       throw new NotFoundException(`Sprint with ID '${id}' was not found.`);
     }
 
+    if (sprint.status === SprintStatus.completed) {
+      throw new BadRequestException('Completed sprints cannot be modified or reopened.');
+    }
+
     const data: Prisma.SprintUpdateInput = {};
 
     if (dto.name !== undefined) {
@@ -451,6 +455,10 @@ export class SprintsService {
     const sprint = await this.prisma.sprint.findUnique({ where: { id } });
     if (!sprint) {
       throw new NotFoundException(`Sprint with ID '${id}' was not found.`);
+    }
+
+    if (sprint.status === SprintStatus.completed) {
+      throw new BadRequestException('Completed sprints cannot be modified or reopened.');
     }
 
     return this.prisma.issue.findMany({

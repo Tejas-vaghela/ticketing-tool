@@ -33,10 +33,12 @@ import {
   Sliders,
   CheckCircle2,
   RefreshCw,
-  Info
+  Info,
+  Bell,
+  Send
 } from 'lucide-react';
 import { exportAllDataAsJSON, importDataFromJSON, resetAllDataToSeed } from '../services/storage';
-import { systemApi, SystemHealth } from '../services/api';
+import { systemApi, notificationsApi, SystemHealth, SystemInfo } from '../services/api';
 import { ConfirmModal } from '../components/common/ConfirmModal';
 import { InboxLogo } from '../components/common/InboxLogo';
 import { 
@@ -170,12 +172,20 @@ export const AdminPanelPage: React.FC = () => {
   const [userToDelete, setUserToDelete] = useState<User | null>(null);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState<boolean>(false);
   const [systemHealth, setSystemHealth] = useState<SystemHealth | null>(null);
+  const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
+  const [alertTitle, setAlertTitle] = useState('');
+  const [alertMessage, setAlertMessage] = useState('');
+  const [isSendingAlert, setIsSendingAlert] = useState(false);
 
   React.useEffect(() => {
     async function checkHealth() {
       try {
-        const h = await systemApi.getHealth();
+        const [h, info] = await Promise.all([
+          systemApi.getHealth(),
+          systemApi.getInfo().catch(() => null),
+        ]);
         setSystemHealth(h);
+        if (info) setSystemInfo(info);
       } catch {
         setSystemHealth({
           status: 'error',
@@ -187,6 +197,25 @@ export const AdminPanelPage: React.FC = () => {
     }
     checkHealth();
   }, []);
+
+  const handleSendSystemAlert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!alertTitle.trim() || !alertMessage.trim() || isSendingAlert) return;
+    setIsSendingAlert(true);
+    try {
+      const res = await notificationsApi.sendSystemAlert({
+        title: alertTitle.trim(),
+        message: alertMessage.trim(),
+      });
+      addToast('System Alert Sent', `Delivered notification to ${res.count} recipient(s).`, 'success');
+      setAlertTitle('');
+      setAlertMessage('');
+    } catch (err: any) {
+      addToast('Alert Failed', err?.message || 'Unable to send system alert.', 'error');
+    } finally {
+      setIsSendingAlert(false);
+    }
+  };
 
   // File import ref
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -1490,6 +1519,63 @@ export const AdminPanelPage: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {systemInfo && (
+            <div className="p-4 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 text-zinc-700 dark:text-zinc-300">
+                <Server size={14} className="text-blue-500" />
+                <span className="font-semibold">{systemInfo.appName || 'Inbox API'}</span>
+                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800">
+                  v{systemInfo.version} ({systemInfo.environment})
+                </span>
+              </div>
+              <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center gap-3">
+                {systemInfo.nodeVersion && <span>Node {systemInfo.nodeVersion}</span>}
+                {typeof systemInfo.memoryRssMb === 'number' && <span>RSS: {systemInfo.memoryRssMb} MB</span>}
+                <span>DB: {systemInfo.database}</span>
+              </div>
+            </div>
+          )}
+
+          <form
+            onSubmit={handleSendSystemAlert}
+            className="p-5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 shadow-xs space-y-3"
+          >
+            <div className="flex items-center gap-2">
+              <Bell size={15} className="text-amber-500" />
+              <h3 className="text-xs font-bold text-zinc-800 dark:text-zinc-200 uppercase tracking-wider">
+                Broadcast System Alert
+              </h3>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <input
+                type="text"
+                required
+                value={alertTitle}
+                onChange={e => setAlertTitle(e.target.value)}
+                placeholder="Alert title (e.g. Scheduled Maintenance)"
+                className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-zinc-900 dark:text-zinc-100 focus:outline-none"
+              />
+              <input
+                type="text"
+                required
+                value={alertMessage}
+                onChange={e => setAlertMessage(e.target.value)}
+                placeholder="Announcement message sent to all active users..."
+                className="md:col-span-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-zinc-900 dark:text-zinc-100 focus:outline-none"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={isSendingAlert || !alertTitle.trim() || !alertMessage.trim()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-xs transition disabled:opacity-50"
+              >
+                <Send size={13} />
+                <span>{isSendingAlert ? 'Sending...' : 'Send System Alert'}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

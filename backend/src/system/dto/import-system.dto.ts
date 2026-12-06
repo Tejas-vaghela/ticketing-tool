@@ -14,6 +14,10 @@ export class ImportSystemDto {
   exportedBy?: string;
 
   @IsObject()
+  @IsOptional()
+  recordCounts?: Record<string, any>;
+
+  @IsObject()
   @IsNotEmpty({ message: 'Backup data payload must not be empty.' })
   data: Record<string, any>;
 }

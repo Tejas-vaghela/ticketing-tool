@@ -77,11 +77,19 @@ describe('RBAC Service', () => {
       expect(pages.length).toBe(PAGE_DEFINITIONS.length);
     });
 
-    it('should return a subset of pages for Viewer', () => {
+    it('should return a subset of pages for Viewer and support customAccessMap fallbacks', () => {
       const pages = getAllowedPagesForRole('Viewer');
       expect(pages).toContain('dashboard');
       expect(pages).not.toContain('admin');
       expect(pages.length).toBeLessThan(PAGE_DEFINITIONS.length);
+
+      const customMap = { dashboard: ['Viewer', 'Engineer'] };
+      expect(hasRoleAccessToPage('Viewer', 'dashboard', customMap)).toBe(true);
+      expect(hasRoleAccessToPage('Viewer', 'admin', customMap)).toBe(false);
+      // @ts-expect-error testing unknown page fallback
+      expect(getAllowedRolesForPage('unknown_page_key', customMap)).toEqual([]);
+      // @ts-expect-error testing unknown page fallback
+      expect(hasRoleAccessToPage('Viewer', 'unknown_page_key', customMap)).toBe(false);
     });
   });
 });

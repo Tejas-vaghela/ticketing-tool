@@ -31,10 +31,10 @@ import { StatusBadge } from '../components/common/StatusBadge';
 import { TypeBadge } from '../components/common/TypeBadge';
 import { SLABadge } from '../components/common/SLABadge';
 import { calculateSLAInfo } from '../services/storage';
-import { Priority, IssueStatus, SupportLevel, IssueType, Attachment } from '../types';
+import { Priority, IssueStatus, SupportLevel, IssueType, Attachment, ActivityEvent, Issue } from '../types';
 import { EscalateModal } from '../components/issue/EscalateModal';
 import { ConfirmModal } from '../components/common/ConfirmModal';
-import { attachmentsApi } from '../services/api';
+import { attachmentsApi, issuesApi, activityApi } from '../services/api';
 
 export const IssueDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -55,13 +55,16 @@ export const IssueDetailPage: React.FC = () => {
     addComment,
     editComment,
     deleteComment,
+    refreshIssueComments,
     addAttachment,
     deleteAttachment,
     addToast
   } = useApp();
 
-  // Find issue
-  const issue = issues.find(i => i.id === id);
+  // Find issue (fall back to direct API lookup on deep link)
+  const [fetchedIssue, setFetchedIssue] = useState<Issue | null>(null);
+  const [remoteActivity, setRemoteActivity] = useState<ActivityEvent[] | null>(null);
+  const issue = issues.find(i => i.id === id) || fetchedIssue || undefined;
 
   // States
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -126,6 +129,32 @@ export const IssueDetailPage: React.FC = () => {
   }, [fetchAttachments]);
 
   React.useEffect(() => {
+    if (issue?.id) {
+      refreshIssueComments(issue.id);
+    }
+  }, [issue?.id, refreshIssueComments]);
+
+  React.useEffect(() => {
+    if (!id) return;
+    let active = true;
+    issuesApi
+      .getIssue(id)
+      .then(res => {
+        if (active && res && res.id) setFetchedIssue(res);
+      })
+      .catch(() => {});
+    activityApi
+      .getIssueActivity(id)
+      .then(list => {
+        if (active && Array.isArray(list)) setRemoteActivity(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [id, issue?.updatedDate]);
+
+  React.useEffect(() => {
     if (issue) {
       setTitleValue(issue.title);
       setDescValue(issue.description);
@@ -160,9 +189,12 @@ export const IssueDetailPage: React.FC = () => {
     .filter(c => c.issueId === issue.id)
     .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
-  // Activity events for this issue
-  const issueActivity = activity
-    .filter(a => a.issueId === issue.id)
+  // Activity events for this issue (prefer complete per-issue server history when loaded)
+  const issueActivity = (remoteActivity && remoteActivity.length > 0
+    ? remoteActivity
+    : activity.filter(a => a.issueId === issue.id)
+  )
+    .slice()
     .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
   // Save Title edit

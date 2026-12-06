@@ -88,6 +88,7 @@ interface AppContextType {
   addComment: (issueId: string, content: string, type: 'public' | 'internal') => void;
   editComment: (commentId: string, content: string) => void;
   deleteComment: (commentId: string) => void;
+  refreshIssueComments: (issueId: string) => Promise<void>;
 
   // Attachments
   addAttachment: (issueId: string, file: { id?: string; filename: string; fileType: string; fileSize: number; uploadDate?: string }, suppressToast?: boolean) => void;
@@ -128,6 +129,7 @@ interface AppContextType {
 
   // Filters
   saveFilter: (name: string, filters: SavedFilter['filters']) => void;
+  updateFilter: (id: string, name: string, filters?: SavedFilter['filters']) => Promise<void>;
   deleteFilter: (id: string) => void;
 }
 
@@ -222,138 +224,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  // Initialize storage and verify backend JWT session on mount
-  useEffect(() => {
-    storage.init();
-    async function verifySession() {
-      const token = tokenStorage.getToken();
-      if (!token) {
-        setIsAuthenticated(false);
-        setIsAuthLoading(false);
-        return;
-      }
-      try {
-        const user = await authApi.getMe();
-        if (user && user.id) {
-          activeUserIdRef.current = user.id;
-          setCurrentUserId(user.id);
-          storage.saveCurrentUserId(user.id);
-          storage.saveAuthSession({ isAuthenticated: true, userId: user.id });
-          setIsAuthenticated(true);
-
-          setIsNotificationsLoading(true);
-          const [
-            usersRes,
-            projectsRes,
-            notifsRes,
-            issuesRes,
-            epicsRes,
-            sprintsRes,
-            filtersRes,
-            settingsRes,
-            activityRes,
-          ] = await Promise.allSettled([
-            usersApi.listUsers(),
-            projectsApi.listProjects(),
-            notificationsApi.getNotifications(),
-            issuesApi.listIssues(),
-            epicsApi.listEpics(),
-            sprintsApi.listSprints(),
-            savedFiltersApi.listFilters(),
-            settingsApi.getSettings(),
-            activityApi.getFeed({ limit: 50 }),
-          ]);
-
-          if (usersRes.status === 'fulfilled' && Array.isArray(usersRes.value) && usersRes.value.length > 0) {
-            const merged = mergeKnownPasswords(usersRes.value);
-            setUsers(merged);
-            storage.saveUsers(merged);
-          } else if (usersRes.status === 'rejected') {
-            console.error('[Session Verification] Failed to fetch database users list:', usersRes.reason);
-            setUsersError(usersRes.reason instanceof Error ? usersRes.reason.message : 'Failed to fetch users from database.');
-          }
-
-          if (projectsRes.status === 'fulfilled' && Array.isArray(projectsRes.value) && projectsRes.value.length > 0) {
-            setProjects(projectsRes.value);
-            storage.saveProjects(projectsRes.value);
-          } else if (projectsRes.status === 'rejected') {
-            console.error('[Session Verification] Failed to fetch database projects list:', projectsRes.reason);
-          }
-
-          if (notifsRes.status === 'fulfilled') {
-            if (activeUserIdRef.current === user.id) {
-              const safeNotifs = Array.isArray(notifsRes.value) ? notifsRes.value : [];
-              setNotifications(safeNotifs);
-              storage.saveNotifications(safeNotifs);
-            }
-          } else {
-            console.error('[Session Verification] Failed to fetch notifications:', notifsRes.reason);
-            setNotificationsError(notifsRes.reason instanceof Error ? notifsRes.reason.message : 'Failed to load notifications.');
-          }
-
-          if (issuesRes.status === 'fulfilled' && Array.isArray(issuesRes.value) && issuesRes.value.length > 0) {
-            setIssues(issuesRes.value);
-            storage.saveIssues(issuesRes.value);
-          }
-
-          if (epicsRes.status === 'fulfilled' && Array.isArray(epicsRes.value) && epicsRes.value.length > 0) {
-            setEpics(epicsRes.value);
-            storage.saveEpics(epicsRes.value);
-          }
-
-          if (sprintsRes.status === 'fulfilled' && Array.isArray(sprintsRes.value) && sprintsRes.value.length > 0) {
-            setSprints(sprintsRes.value);
-            storage.saveSprints(sprintsRes.value);
-          }
-
-          if (filtersRes.status === 'fulfilled' && Array.isArray(filtersRes.value) && filtersRes.value.length > 0) {
-            const normalized = filtersRes.value.map((f: any) => ({
-              ...f,
-              filters: f.filters || f.filterConfig || {},
-            }));
-            setSavedFilters(normalized);
-            storage.saveSavedFilters(normalized);
-          }
-
-          if (settingsRes.status === 'fulfilled' && settingsRes.value) {
-            setSettings(settingsRes.value);
-            storage.saveSettings(settingsRes.value);
-          }
-
-          if (activityRes.status === 'fulfilled' && activityRes.value) {
-            const feedItems = Array.isArray(activityRes.value) 
-              ? activityRes.value 
-              : ((activityRes.value as any).items || []);
-            if (feedItems.length > 0) {
-              setActivity(feedItems);
-              storage.saveActivity(feedItems);
-            }
-          }
-
-          setIsNotificationsLoading(false);
-        } else {
-          activeUserIdRef.current = null;
-          tokenStorage.clearToken();
-          storage.clearAuthSession();
-          setNotifications([]);
-          storage.saveNotifications([]);
-          setIsAuthenticated(false);
-        }
-      } catch (err) {
-        console.warn('[Session Verification] Stored token invalid or expired:', err);
-        activeUserIdRef.current = null;
-        tokenStorage.clearToken();
-        storage.clearAuthSession();
-        setNotifications([]);
-        storage.saveNotifications([]);
-        setIsAuthenticated(false);
-      } finally {
-        setIsAuthLoading(false);
-      }
-    }
-    verifySession();
-  }, []);
-
   const [projects, setProjects] = useState<Project[]>(() => storage.getProjects());
   const [issues, setIssues] = useState<Issue[]>(() => storage.getIssues());
   const [users, setUsers] = useState<User[]>(() => storage.getUsers());
@@ -420,6 +290,147 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTheme(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     }
   }, [settings]);
+
+  const hydrateWorkspaceData = useCallback(async (userId: string) => {
+    setIsNotificationsLoading(true);
+    const [
+      usersRes,
+      projectsRes,
+      notifsRes,
+      issuesRes,
+      epicsRes,
+      sprintsRes,
+      filtersRes,
+      settingsRes,
+      activityRes,
+    ] = await Promise.allSettled([
+      usersApi.listUsers(),
+      projectsApi.listProjects(),
+      notificationsApi.getNotifications(),
+      issuesApi.listIssues(),
+      epicsApi.listEpics(),
+      sprintsApi.listSprints(),
+      savedFiltersApi.listFilters(),
+      settingsApi.getSettings(),
+      activityApi.getFeed({ limit: 50 }),
+    ]);
+
+    if (usersRes.status === 'fulfilled' && Array.isArray(usersRes.value) && usersRes.value.length > 0) {
+      const merged = mergeKnownPasswords(usersRes.value);
+      setUsers(merged);
+      storage.saveUsers(merged);
+    } else if (usersRes.status === 'rejected') {
+      console.error('[Workspace Hydration] Failed to fetch database users list:', usersRes.reason);
+      setUsersError(usersRes.reason instanceof Error ? usersRes.reason.message : 'Failed to fetch users from database.');
+    }
+
+    if (projectsRes.status === 'fulfilled' && Array.isArray(projectsRes.value) && projectsRes.value.length > 0) {
+      setProjects(projectsRes.value);
+      storage.saveProjects(projectsRes.value);
+    } else if (projectsRes.status === 'rejected') {
+      console.error('[Workspace Hydration] Failed to fetch database projects list:', projectsRes.reason);
+    }
+
+    if (notifsRes.status === 'fulfilled') {
+      if (activeUserIdRef.current === userId) {
+        const safeNotifs = Array.isArray(notifsRes.value) ? notifsRes.value : [];
+        setNotifications(safeNotifs);
+        storage.saveNotifications(safeNotifs);
+      }
+    } else {
+      console.error('[Workspace Hydration] Failed to fetch notifications:', notifsRes.reason);
+      setNotificationsError(notifsRes.reason instanceof Error ? notifsRes.reason.message : 'Failed to load notifications.');
+    }
+
+    if (issuesRes.status === 'fulfilled' && Array.isArray(issuesRes.value)) {
+      setIssues(issuesRes.value);
+      storage.saveIssues(issuesRes.value);
+    }
+
+    if (epicsRes.status === 'fulfilled' && Array.isArray(epicsRes.value)) {
+      setEpics(epicsRes.value);
+      storage.saveEpics(epicsRes.value);
+    }
+
+    if (sprintsRes.status === 'fulfilled' && Array.isArray(sprintsRes.value)) {
+      setSprints(sprintsRes.value);
+      storage.saveSprints(sprintsRes.value);
+    }
+
+    if (filtersRes.status === 'fulfilled' && Array.isArray(filtersRes.value)) {
+      const normalized = filtersRes.value.map((f: any) => ({
+        ...f,
+        filters: f.filters || f.filterConfig || {},
+      }));
+      setSavedFilters(normalized);
+      storage.saveSavedFilters(normalized);
+    }
+
+    if (settingsRes.status === 'fulfilled' && settingsRes.value) {
+      setSettings(settingsRes.value);
+      storage.saveSettings(settingsRes.value);
+      const dbTheme = settingsRes.value.theme;
+      if (dbTheme === 'dark' || dbTheme === 'light') {
+        setTheme(dbTheme);
+      } else if (dbTheme === 'system') {
+        setTheme(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      }
+    }
+
+    if (activityRes.status === 'fulfilled' && activityRes.value) {
+      const feedItems = Array.isArray(activityRes.value)
+        ? activityRes.value
+        : ((activityRes.value as any).items || []);
+      if (feedItems.length > 0) {
+        setActivity(feedItems);
+        storage.saveActivity(feedItems);
+      }
+    }
+
+    setIsNotificationsLoading(false);
+  }, [mergeKnownPasswords]);
+
+  // Initialize storage and verify backend JWT session on mount
+  useEffect(() => {
+    storage.init();
+    async function verifySession() {
+      const token = tokenStorage.getToken();
+      if (!token) {
+        setIsAuthenticated(false);
+        setIsAuthLoading(false);
+        return;
+      }
+      try {
+        const user = await authApi.getMe();
+        if (user && user.id) {
+          activeUserIdRef.current = user.id;
+          setCurrentUserId(user.id);
+          storage.saveCurrentUserId(user.id);
+          storage.saveAuthSession({ isAuthenticated: true, userId: user.id });
+          setIsAuthenticated(true);
+          await hydrateWorkspaceData(user.id);
+        } else {
+          activeUserIdRef.current = null;
+          tokenStorage.clearToken();
+          storage.clearAuthSession();
+          setNotifications([]);
+          storage.saveNotifications([]);
+          setIsAuthenticated(false);
+        }
+      } catch (err) {
+        console.warn('[Session Verification] Stored token invalid or expired:', err);
+        activeUserIdRef.current = null;
+        tokenStorage.clearToken();
+        storage.clearAuthSession();
+        setNotifications([]);
+        storage.saveNotifications([]);
+        setIsAuthenticated(false);
+      } finally {
+        setIsAuthLoading(false);
+      }
+    }
+    verifySession();
+  }, [hydrateWorkspaceData]);
 
   // Current user resolution
   const currentUser = useMemo(() => {
@@ -795,8 +806,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Comment Actions
   const addComment = useCallback((issueId: string, content: string, type: 'public' | 'internal') => {
+    const tempId = 'comm-' + Date.now();
     const newComment: Comment = {
-      id: 'comm-' + Date.now(),
+      id: tempId,
       issueId,
       authorId: currentUser.id,
       content,
@@ -830,7 +842,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         content,
         type,
       })
-      .then(() => refreshNotifications())
+      .then((saved: any) => {
+        if (saved && saved.id) {
+          setComments(prev => {
+            const next = prev.map(c =>
+              c.id === tempId ? { ...c, id: saved.id, createdAt: saved.createdAt || c.createdAt } : c,
+            );
+            storage.saveComments(next);
+            return next;
+          });
+        }
+        return refreshNotifications();
+      })
       .catch(err => {
         console.warn('[AppContext] Backend addComment error:', err);
       });
@@ -873,6 +896,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     addToast('Comment Deleted', '', 'warning');
   }, [addToast]);
+
+  const refreshIssueComments = useCallback(async (issueId: string) => {
+    const token = tokenStorage.getToken();
+    if (!token || !issueId) return;
+    try {
+      const dbComments = await issuesApi.listComments(issueId);
+      if (Array.isArray(dbComments)) {
+        setComments(prev => {
+          const others = prev.filter(c => c.issueId !== issueId);
+          const merged = [...dbComments, ...others];
+          storage.saveComments(merged);
+          return merged;
+        });
+      }
+    } catch (err) {
+      console.warn('[AppContext] Failed to hydrate issue comments:', err);
+    }
+  }, []);
 
   // Attachments
   const addAttachment = useCallback((issueId: string, file: { id?: string; filename: string; fileType: string; fileSize: number; uploadDate?: string }, suppressToast = false) => {
@@ -1356,40 +1397,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           storage.saveAuthSession({ isAuthenticated: true, userId: response.user.id });
           setIsAuthenticated(true);
 
-          setIsNotificationsLoading(true);
-          const [usersRes, projectsRes, notifsRes] = await Promise.allSettled([
-            usersApi.listUsers(),
-            projectsApi.listProjects(),
-            notificationsApi.getNotifications(),
-          ]);
-
-          if (usersRes.status === 'fulfilled' && Array.isArray(usersRes.value) && usersRes.value.length > 0) {
-            const merged = mergeKnownPasswords(usersRes.value);
-            setUsers(merged);
-            storage.saveUsers(merged);
-          } else if (usersRes.status === 'rejected') {
-            console.error('[Login] Failed to fetch database users list:', usersRes.reason);
-            setUsersError(usersRes.reason instanceof Error ? usersRes.reason.message : 'Failed to load users list.');
-          }
-
-          if (projectsRes.status === 'fulfilled' && Array.isArray(projectsRes.value) && projectsRes.value.length > 0) {
-            setProjects(projectsRes.value);
-            storage.saveProjects(projectsRes.value);
-          } else if (projectsRes.status === 'rejected') {
-            console.error('[Login] Failed to fetch database projects list:', projectsRes.reason);
-          }
-
-          if (notifsRes.status === 'fulfilled') {
-            if (activeUserIdRef.current === response.user.id) {
-              const safeNotifs = Array.isArray(notifsRes.value) ? notifsRes.value : [];
-              setNotifications(safeNotifs);
-              storage.saveNotifications(safeNotifs);
-            }
-          } else {
-            console.error('[Login] Failed to fetch notifications:', notifsRes.reason);
-            setNotificationsError(notifsRes.reason instanceof Error ? notifsRes.reason.message : 'Failed to load notifications.');
-          }
-          setIsNotificationsLoading(false);
+          await hydrateWorkspaceData(response.user.id);
 
           addToast('Access Granted', `Welcome to Inbox Ticketing, ${response.user.name}!`, 'success');
           return { success: true };
@@ -1400,7 +1408,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, error: errorMsg };
       }
     },
-    [addToast, mergeKnownPasswords],
+    [addToast, hydrateWorkspaceData],
   );
 
   const logout = useCallback(async () => {
@@ -1545,11 +1553,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const created = await savedFiltersApi.createFilter({
         name,
-        filterConfig: filters,
+        filters,
       });
       if (created && created.id) {
         setSavedFilters(prev => {
-          const next = prev.map(f => f.id === tempId ? { ...created, filters: (created as any).filterConfig || filters } : f);
+          const next = prev.map(f =>
+            f.id === tempId
+              ? { ...created, filters: created.filters || (created as any).filterConfig || filters }
+              : f,
+          );
           storage.saveSavedFilters(next);
           return next;
         });
@@ -1559,6 +1571,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     addToast('Filter Saved', `Filter "${name}" saved to your list.`, 'success');
+  }, [addToast]);
+
+  const updateFilter = useCallback(async (id: string, name: string, filters?: SavedFilter['filters']) => {
+    setSavedFilters(prev => {
+      const next = prev.map(f =>
+        f.id === id ? { ...f, name, ...(filters ? { filters } : {}) } : f,
+      );
+      storage.saveSavedFilters(next);
+      return next;
+    });
+    try {
+      const updated = await savedFiltersApi.updateFilter(id, {
+        name,
+        ...(filters ? { filters } : {}),
+      });
+      if (updated && updated.id) {
+        setSavedFilters(prev => {
+          const next = prev.map(f =>
+            f.id === id ? { ...updated, filters: updated.filters || f.filters } : f,
+          );
+          storage.saveSavedFilters(next);
+          return next;
+        });
+      }
+      addToast('Filter Updated', `Filter "${name}" updated.`, 'success');
+    } catch (err) {
+      console.warn('[AppContext] Backend updateFilter error, updated locally:', err);
+      addToast('Filter Updated Locally', `Could not sync update to server.`, 'warning');
+    }
   }, [addToast]);
 
   const deleteFilter = useCallback(async (id: string) => {
@@ -1612,6 +1653,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addComment,
     editComment,
     deleteComment,
+    refreshIssueComments,
     addAttachment,
     deleteAttachment,
     createProject,
@@ -1640,6 +1682,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     resetSettings,
     resetAllData,
     saveFilter,
+    updateFilter,
     deleteFilter,
   }), [
     projects,
@@ -1681,6 +1724,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addComment,
     editComment,
     deleteComment,
+    refreshIssueComments,
     addAttachment,
     deleteAttachment,
     createProject,
@@ -1706,6 +1750,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     resetSettings,
     resetAllData,
     saveFilter,
+    updateFilter,
     deleteFilter,
   ]);
 

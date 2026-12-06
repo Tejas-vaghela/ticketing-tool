@@ -9,6 +9,8 @@ import {
   Bookmark, 
   ArrowUpRight, 
   Trash2, 
+  Pencil,
+  X,
   MoreVertical,
   SlidersHorizontal,
   RotateCcw,
@@ -35,6 +37,7 @@ export const IssuesPage: React.FC = () => {
     currentUser, 
     savedFilters, 
     saveFilter, 
+    updateFilter,
     deleteFilter,
     updateIssue,
     deleteIssue,
@@ -60,6 +63,7 @@ export const IssuesPage: React.FC = () => {
   const [escalatingIssue, setEscalatingIssue] = useState<Issue | null>(null);
   const [deletingIssueId, setDeletingIssueId] = useState<string | null>(null);
   const [isSaveFilterOpen, setIsSaveFilterOpen] = useState(false);
+  const [editingFilterId, setEditingFilterId] = useState<string | null>(null);
   const [newFilterName, setNewFilterName] = useState('');
 
   // Handle URL sync on initial mount
@@ -184,15 +188,21 @@ export const IssuesPage: React.FC = () => {
   const handleSaveFilter = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newFilterName.trim()) return;
-    saveFilter(newFilterName.trim(), {
+    const currentFilters = {
       supportLevel: selectedSupportLevel !== 'ALL' ? (selectedSupportLevel as SupportLevel) : undefined,
       status: selectedStatus !== 'ALL' ? (selectedStatus as IssueStatus) : undefined,
       priority: selectedPriority !== 'ALL' ? (selectedPriority as Priority) : undefined,
       projectId: selectedProject !== 'ALL' ? selectedProject : undefined,
       assigneeId: selectedAssignee !== 'ALL' ? selectedAssignee : undefined,
       type: selectedType !== 'ALL' ? (selectedType as IssueType) : undefined,
-    });
+    };
+    if (editingFilterId) {
+      updateFilter(editingFilterId, newFilterName.trim(), currentFilters);
+    } else {
+      saveFilter(newFilterName.trim(), currentFilters);
+    }
     setNewFilterName('');
+    setEditingFilterId(null);
     setIsSaveFilterOpen(false);
   };
 
@@ -286,18 +296,44 @@ export const IssuesPage: React.FC = () => {
               Presets:
             </span>
             {savedFilters.map(sf => (
-              <button
+              <div
                 key={sf.id}
-                onClick={() => applySavedFilter(sf)}
-                className="px-2.5 py-1 rounded-md text-xs bg-zinc-100 dark:bg-zinc-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-zinc-700 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 transition shrink-0 flex items-center gap-1"
+                className="inline-flex items-center rounded-md bg-zinc-100 dark:bg-zinc-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-zinc-700 dark:text-zinc-300 transition shrink-0"
               >
-                <Bookmark size={11} className="text-zinc-400" />
-                <span>{sf.name}</span>
-              </button>
+                <button
+                  onClick={() => applySavedFilter(sf)}
+                  className="px-2.5 py-1 text-xs hover:text-blue-600 dark:hover:text-blue-400 flex items-center gap-1"
+                >
+                  <Bookmark size={11} className="text-zinc-400" />
+                  <span>{sf.name}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setEditingFilterId(sf.id);
+                    setNewFilterName(sf.name);
+                    setIsSaveFilterOpen(true);
+                  }}
+                  className="p-1 text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400"
+                  title="Rename or update filter preset"
+                >
+                  <Pencil size={10} />
+                </button>
+                <button
+                  onClick={() => deleteFilter(sf.id)}
+                  className="pr-2 pl-0.5 py-1 text-zinc-400 hover:text-rose-600"
+                  title="Delete filter preset"
+                >
+                  <X size={11} />
+                </button>
+              </div>
             ))}
 
             <button
-              onClick={() => setIsSaveFilterOpen(true)}
+              onClick={() => {
+                setEditingFilterId(null);
+                setNewFilterName('');
+                setIsSaveFilterOpen(true);
+              }}
               className="px-2 py-1 text-xs text-blue-600 dark:text-blue-400 hover:underline font-medium shrink-0"
             >
               + Save current
@@ -697,12 +733,18 @@ export const IssuesPage: React.FC = () => {
         </div>
       )}
 
-      {/* Save Filter Modal */}
+      {/* Save / Edit Filter Modal */}
       {isSaveFilterOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
           <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl p-5 max-w-sm w-full shadow-2xl">
-            <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Save Current Filter Preset</h3>
-            <p className="text-xs text-zinc-500 mt-1">Name this combination of filters for 1-click access anytime.</p>
+            <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              {editingFilterId ? 'Update Saved Filter Preset' : 'Save Current Filter Preset'}
+            </h3>
+            <p className="text-xs text-zinc-500 mt-1">
+              {editingFilterId
+                ? 'Rename this preset and overwrite it with the currently active filters.'
+                : 'Name this combination of filters for 1-click access anytime.'}
+            </p>
             <form onSubmit={handleSaveFilter} className="mt-4 space-y-3">
               <input
                 type="text"
@@ -715,7 +757,10 @@ export const IssuesPage: React.FC = () => {
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsSaveFilterOpen(false)}
+                  onClick={() => {
+                    setIsSaveFilterOpen(false);
+                    setEditingFilterId(null);
+                  }}
                   className="px-3 py-1.5 text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-md"
                 >
                   Cancel
@@ -724,7 +769,7 @@ export const IssuesPage: React.FC = () => {
                   type="submit"
                   className="px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md"
                 >
-                  Save Preset
+                  {editingFilterId ? 'Update Preset' : 'Save Preset'}
                 </button>
               </div>
             </form>

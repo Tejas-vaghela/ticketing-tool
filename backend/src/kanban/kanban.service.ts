@@ -19,8 +19,9 @@ export const KANBAN_COLUMNS: KanbanColumnDefinition[] = [
   { id: 'In Progress', dbStatus: IssueStatus.In_Progress, title: 'In Progress', color: 'border-indigo-400 dark:border-indigo-600', order: 2 },
   { id: 'In Review', dbStatus: IssueStatus.In_Review, title: 'In Review', color: 'border-amber-400 dark:border-amber-600', order: 3 },
   { id: 'Testing', dbStatus: IssueStatus.Testing, title: 'Testing / QA', color: 'border-cyan-400 dark:border-cyan-600', order: 4 },
-  { id: 'Resolved', dbStatus: IssueStatus.Resolved, title: 'Resolved', color: 'border-emerald-400 dark:border-emerald-600', order: 5 },
-  { id: 'Closed', dbStatus: IssueStatus.Closed, title: 'Closed', color: 'border-zinc-300 dark:border-zinc-700', order: 6 },
+  { id: 'Blocked', dbStatus: IssueStatus.Blocked, title: 'Blocked', color: 'border-rose-400 dark:border-rose-600', order: 5 },
+  { id: 'Resolved', dbStatus: IssueStatus.Resolved, title: 'Resolved', color: 'border-emerald-400 dark:border-emerald-600', order: 6 },
+  { id: 'Closed', dbStatus: IssueStatus.Closed, title: 'Closed', color: 'border-zinc-300 dark:border-zinc-700', order: 7 },
 ];
 
 @Injectable()
@@ -135,6 +136,7 @@ export class KanbanService {
       'In Progress': [],
       'In Review': [],
       'Testing': [],
+      'Blocked': [],
       'Resolved': [],
       'Closed': [],
     };
@@ -148,12 +150,14 @@ export class KanbanService {
         groupedIssues['In Review'].push(issue);
       } else if (issue.status === IssueStatus.Testing) {
         groupedIssues['Testing'].push(issue);
+      } else if (issue.status === IssueStatus.Blocked) {
+        groupedIssues['Blocked'].push(issue);
       } else if (issue.status === IssueStatus.Resolved) {
         groupedIssues['Resolved'].push(issue);
       } else if (issue.status === IssueStatus.Closed) {
         groupedIssues['Closed'].push(issue);
       } else {
-        // Fallback for Blocked or unexpected statuses
+        // Fallback for unexpected statuses
         groupedIssues['To Do'].push(issue);
       }
     }
@@ -271,6 +275,7 @@ export class KanbanService {
           await tx.activityEvent.create({
             data: {
               issueId: id,
+              projectId: issue.projectId,
               userId: validUserId,
               action: 'status_changed',
               details: `Changed status of ${id} from ${issue.status} to ${targetStatus}`,
@@ -343,6 +348,7 @@ export class KanbanService {
           await tx.activityEvent.create({
             data: {
               issueId: id,
+              projectId: issue.projectId,
               userId: validUserId,
               action: 'status_changed',
               details: `Moved ${id} to ${targetStatus}`,

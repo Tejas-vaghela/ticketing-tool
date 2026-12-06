@@ -283,6 +283,7 @@ export class AttachmentsService {
         this.prisma.activityEvent.create({
           data: {
             issueId,
+            projectId: issue.projectId,
             userId: currentUser.id,
             action: 'attachment_added',
             details: JSON.stringify({
@@ -403,6 +404,7 @@ export class AttachmentsService {
     // 1. Verify existence and issue binding
     const attachment = await this.prisma.attachment.findUnique({
       where: { id: attachmentId },
+      include: { issue: { select: { projectId: true } } },
     });
     if (!attachment || attachment.issueId !== issueId) {
       throw new NotFoundException(
@@ -431,6 +433,7 @@ export class AttachmentsService {
       this.prisma.activityEvent.create({
         data: {
           issueId,
+          projectId: attachment.issue?.projectId,
           userId: currentUser.id,
           action: 'attachment_deleted',
           details: JSON.stringify({

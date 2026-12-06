@@ -44,6 +44,7 @@ describe('KanbanService', () => {
         'In Progress',
         'In Review',
         'Testing',
+        'Blocked',
         'Resolved',
         'Closed',
       ]);
@@ -51,20 +52,23 @@ describe('KanbanService', () => {
   });
 
   describe('getBoard', () => {
-    it('should fetch issues and group them by Kanban column', async () => {
+    it('should fetch issues and group them by Kanban column including Blocked', async () => {
       const mockIssues = [
         { id: 'INB-1001', title: 'Task 1', status: IssueStatus.To_Do, storyPoints: 3 },
         { id: 'INB-1002', title: 'Task 2', status: IssueStatus.In_Progress, storyPoints: 5 },
+        { id: 'INB-1003', title: 'Task 3', status: IssueStatus.Blocked, storyPoints: 2 },
       ];
       prisma.issue.findMany.mockResolvedValue(mockIssues);
-      prisma.issue.count.mockResolvedValue(2);
+      prisma.issue.count.mockResolvedValue(3);
 
       const board = await service.getBoard({});
 
-      expect(board.totalCount).toBe(2);
-      expect(board.issues).toHaveLength(2);
+      expect(board.totalCount).toBe(3);
+      expect(board.issues).toHaveLength(3);
       expect(board.groupedIssues['To Do']).toHaveLength(1);
       expect(board.groupedIssues['In Progress']).toHaveLength(1);
+      expect(board.groupedIssues['Blocked']).toHaveLength(1);
+      expect(board.groupedIssues['Blocked'][0].id).toBe('INB-1003');
       expect(board.groupedIssues['Resolved']).toHaveLength(0);
     });
 

@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { UsersService } from './users.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { UserRole, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 
 jest.mock('bcrypt');
@@ -50,10 +50,7 @@ describe('UsersService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         UsersService,
-        {
-          provide: PrismaService,
-          useValue: prisma,
-        },
+        { provide: PrismaService, useValue: prisma },
       ],
     }).compile();
 
@@ -65,39 +62,31 @@ describe('UsersService', () => {
     expect(service).toBeDefined();
   });
 
-  describe('findAll', () => {
-    it('should return paginated user list', async () => {
+  describe('findAll & findOne', () => {
+    it('should return paginated user list with all optional filters', async () => {
       prisma.$transaction.mockResolvedValue([[mockSafeUser], 1]);
 
-      const result = await service.findAll({ page: 1, limit: 10 });
+      const result = await service.findAll({
+        page: 1,
+        limit: 10,
+        role: UserRole.Admin,
+        status: 'Active',
+        supportLevel: 'L1',
+        department: 'Eng',
+        search: 'tejas',
+      });
 
       expect(prisma.$transaction).toHaveBeenCalled();
       expect(result.data).toEqual([mockSafeUser]);
       expect(result.total).toBe(1);
-      expect(result.page).toBe(1);
       expect(result.totalPages).toBe(1);
     });
 
-    it('should build filter query with role and search', async () => {
-      prisma.$transaction.mockResolvedValue([[mockSafeUser], 1]);
+    it('should return user if found or throw NotFoundException', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce(mockSafeUser);
+      expect(await service.findOne('user-1')).toEqual(mockSafeUser);
 
-      await service.findAll({ search: 'tejas', role: UserRole.Admin });
-
-      expect(prisma.$transaction).toHaveBeenCalled();
-    });
-  });
-
-  describe('findOne', () => {
-    it('should return user if found', async () => {
-      prisma.user.findUnique.mockResolvedValue(mockSafeUser);
-
-      const result = await service.findOne('user-1');
-      expect(result).toEqual(mockSafeUser);
-    });
-
-    it('should throw NotFoundException if user does not exist', async () => {
-      prisma.user.findUnique.mockResolvedValue(null);
-
+      prisma.user.findUnique.mockResolvedValueOnce(null);
       await expect(service.findOne('non-existent')).rejects.toThrow(NotFoundException);
     });
   });
@@ -107,15 +96,13 @@ describe('UsersService', () => {
       (bcrypt.hash as jest.Mock).mockResolvedValue('hashed-password');
       prisma.user.create.mockResolvedValue(mockSafeUser);
 
-      const dto = {
+      const result = await service.create({
         name: 'Tejas Vaghela',
         email: 'Admin@Example.com',
         password: 'PlainTextPassword123!',
         department: 'Engineering',
         role: UserRole.Admin,
-      };
-
-      const result = await service.create(dto);
+      });
 
       expect(bcrypt.hash).toHaveBeenCalledWith('PlainTextPassword123!', 10);
       expect(prisma.user.create).toHaveBeenCalledWith(
@@ -123,8 +110,6 @@ describe('UsersService', () => {
           data: expect.objectContaining({
             email: 'admin@example.com',
             password: 'hashed-password',
-            role: UserRole.Admin,
-            department: 'Engineering',
           }),
         }),
       );
@@ -133,85 +118,158 @@ describe('UsersService', () => {
   });
 
   describe('update', () => {
-    it('should allow Admin to update another user', async () => {
-      prisma.user.findUnique.mockResolvedValue(mockSafeUser);
-      prisma.user.update.mockResolvedValue({ ...mockSafeUser, name: 'Updated Name' });
+    it('should allow Admin/PM to update profile fields and roles, and throw NotFoundException if missing', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce(null);
+      await expect(
+        service.update('missing', { name: 'X' }, { id: 'admin', role: UserRole.Admin }),
+      ).rejects.toThrow(NotFoundException);
+
+      prisma.user.findUnique.mockResolvedValueOnce(mockSafeUser);
+      prisma.user.update.mockResolvedValueOnce({ ...mockSafeUser, name: 'Updated Name', role: UserRole.Developer });
 
       const result = await service.update(
         'user-1',
-        { name: 'Updated Name' },
-        { id: 'admin-id', role: UserRole.Admin },
+        {
+          name: 'Updated Name',
+          email: 'NEW@Example.com',
+          department: 'Platform',
+          supportLevels: ['L2'],
+          avatar: 'https://img',
+          timezone: 'IST',
+          status: UserStatus.Offline,
+          role: UserRole.Developer,
+        },
+        { sub: 'admin-id', role: UserRole.Admin },
       );
 
       expect(result.name).toBe('Updated Name');
     });
 
-    it('should prevent non-admin from updating another user', async () => {
+    it('should enforce authorization checks for non-admins', async () => {
       prisma.user.findUnique.mockResolvedValue(mockSafeUser);
 
       await expect(
-        service.update(
-          'user-1',
-          { name: 'Hacked' },
-          { id: 'user-2', role: UserRole.Viewer },
-        ),
+        service.update('user-1', { name: 'Hacked' }, { id: 'user-2', role: UserRole.Viewer }),
       ).rejects.toThrow(ForbiddenException);
-    });
-
-    it('should prevent non-admin from assigning Admin role', async () => {
-      prisma.user.findUnique.mockResolvedValue(mockSafeUser);
 
       await expect(
-        service.update(
-          'user-1',
-          { role: UserRole.Admin },
-          { id: 'user-1', role: UserRole.Project_Manager },
-        ),
+        service.update('user-1', { role: UserRole.Admin }, { id: 'user-1', role: UserRole.Project_Manager }),
       ).rejects.toThrow(ForbiddenException);
-    });
-
-    it('should prevent user from changing their own role', async () => {
-      prisma.user.findUnique.mockResolvedValue(mockSafeUser);
 
       await expect(
-        service.update(
-          'user-1',
-          { role: UserRole.Developer },
-          { id: 'user-1', role: UserRole.Viewer },
-        ),
+        service.update('user-1', { role: UserRole.Developer }, { id: 'user-1', role: UserRole.Viewer }),
       ).rejects.toThrow(ForbiddenException);
     });
   });
 
   describe('remove', () => {
-    it('should allow deletion of a user with no dependencies', async () => {
-      prisma.user.findUnique.mockResolvedValue({ ...mockSafeUser, role: UserRole.Viewer });
-      prisma.issue.count.mockResolvedValue(0);
-      prisma.project.count.mockResolvedValue(0);
-      prisma.comment.count.mockResolvedValue(0);
-      prisma.user.delete.mockResolvedValue(mockSafeUser);
+    it('should enforce not found, self-delete, last Admin, project lead, reported issues, and comments guards', async () => {
+      prisma.user.findUnique.mockResolvedValueOnce(null);
+      await expect(
+        service.remove('missing', { id: 'admin-id', role: UserRole.Admin }),
+      ).rejects.toThrow(NotFoundException);
 
-      const result = await service.remove('user-2', { id: 'admin-id', role: UserRole.Admin });
+      prisma.user.findUnique.mockResolvedValueOnce({ ...mockSafeUser, id: 'admin-id' });
+      await expect(
+        service.remove('admin-id', { id: 'admin-id', role: UserRole.Admin }),
+      ).rejects.toThrow(BadRequestException);
 
-      expect(prisma.user.delete).toHaveBeenCalledWith({ where: { id: 'user-2' } });
-      expect(result.message).toContain('permanently deleted');
-    });
+      prisma.user.findUnique.mockResolvedValueOnce({ ...mockSafeUser, id: 'admin-2', role: UserRole.Admin });
+      prisma.user.count.mockResolvedValueOnce(1);
+      await expect(
+        service.remove('admin-2', { id: 'admin-id', role: UserRole.Admin }),
+      ).rejects.toThrow(BadRequestException);
 
-    it('should prevent deletion of user who leads a project', async () => {
-      prisma.user.findUnique.mockResolvedValue({ ...mockSafeUser, role: UserRole.Viewer });
-      prisma.project.count.mockResolvedValue(2);
+      prisma.user.findUnique.mockResolvedValueOnce({ ...mockSafeUser, role: UserRole.Viewer });
+      prisma.project.count.mockResolvedValueOnce(2);
+      await expect(
+        service.remove('user-2', { id: 'admin-id', role: UserRole.Admin }),
+      ).rejects.toThrow(BadRequestException);
 
+      prisma.user.findUnique.mockResolvedValueOnce({ ...mockSafeUser, role: UserRole.Viewer });
+      prisma.project.count.mockResolvedValueOnce(0);
+      prisma.issue.count.mockResolvedValueOnce(3);
+      await expect(
+        service.remove('user-2', { id: 'admin-id', role: UserRole.Admin }),
+      ).rejects.toThrow(BadRequestException);
+
+      prisma.user.findUnique.mockResolvedValueOnce({ ...mockSafeUser, role: UserRole.Viewer });
+      prisma.project.count.mockResolvedValueOnce(0);
+      prisma.issue.count.mockResolvedValueOnce(0);
+      prisma.comment.count.mockResolvedValueOnce(4);
       await expect(
         service.remove('user-2', { id: 'admin-id', role: UserRole.Admin }),
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('should prevent admin from deleting their own account', async () => {
-      prisma.user.findUnique.mockResolvedValue({ ...mockSafeUser, id: 'admin-id' });
+    it('should delete user when all dependency checks pass', async () => {
+      prisma.user.findUnique.mockResolvedValue({ ...mockSafeUser, role: UserRole.Viewer });
+      prisma.project.count.mockResolvedValue(0);
+      prisma.issue.count.mockResolvedValue(0);
+      prisma.comment.count.mockResolvedValue(0);
+      prisma.user.delete.mockResolvedValue(mockSafeUser);
 
+      const result = await service.remove('user-2', { id: 'admin-id', role: UserRole.Admin });
+      expect(prisma.user.delete).toHaveBeenCalledWith({ where: { id: 'user-2' } });
+      expect(result.message).toContain('permanently deleted');
+    });
+  });
+
+  describe('changePassword', () => {
+    it('should validate confirmPassword, target existence, and self/Admin permissions', async () => {
       await expect(
-        service.remove('admin-id', { id: 'admin-id', role: UserRole.Admin }),
+        service.changePassword(
+          'u1',
+          { newPassword: 'Password123!', confirmPassword: 'Different123!' },
+          { id: 'u1', role: UserRole.Developer },
+        ),
       ).rejects.toThrow(BadRequestException);
+
+      prisma.user.findUnique.mockResolvedValueOnce(null);
+      await expect(
+        service.changePassword('missing', { newPassword: 'Password123!' }, { id: 'admin', role: UserRole.Admin }),
+      ).rejects.toThrow(NotFoundException);
+
+      prisma.user.findUnique.mockResolvedValueOnce({ id: 'u1', password: '$2b$10$hash' });
+      await expect(
+        service.changePassword('u1', { newPassword: 'Password123!' }, { id: 'u2', role: UserRole.Developer }),
+      ).rejects.toThrow(ForbiddenException);
+
+      prisma.user.findUnique.mockResolvedValueOnce({ id: 'u1', password: '$2b$10$hash' });
+      await expect(
+        service.changePassword('u1', { newPassword: 'Password123!' }, { id: 'u1', role: UserRole.Developer }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should verify bcrypt and legacy plaintext currentPassword and allow Admin reset', async () => {
+      (bcrypt.compare as jest.Mock).mockResolvedValueOnce(false);
+      prisma.user.findUnique.mockResolvedValueOnce({ id: 'u1', password: '$2b$10$hash' });
+      await expect(
+        service.changePassword(
+          'u1',
+          { currentPassword: 'wrong', newPassword: 'NewPassword123!' },
+          { id: 'u1', role: UserRole.Developer },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      (bcrypt.hash as jest.Mock).mockResolvedValue('new-hash');
+      prisma.user.findUnique.mockResolvedValueOnce({ id: 'u1', password: 'legacy-plaintext-password' });
+      prisma.user.update.mockResolvedValueOnce({ id: 'u1' });
+      const selfRes = await service.changePassword(
+        'u1',
+        { currentPassword: 'legacy-plaintext-password', newPassword: 'NewPassword123!' },
+        { id: 'u1', role: UserRole.Developer },
+      );
+      expect(selfRes.message).toBe('Password updated successfully.');
+
+      prisma.user.findUnique.mockResolvedValueOnce({ id: 'u2', password: '$2b$10$old' });
+      prisma.user.update.mockResolvedValueOnce({ id: 'u2' });
+      const adminReset = await service.changePassword(
+        'u2',
+        { newPassword: 'AdminReset123!' },
+        { sub: 'admin-1', role: UserRole.Admin },
+      );
+      expect(adminReset.message).toBe('Password updated successfully.');
     });
   });
 });

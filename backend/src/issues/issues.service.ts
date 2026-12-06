@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CreateIssueDto } from './dto/create-issue.dto.js';
 import { UpdateIssueDto } from './dto/update-issue.dto.js';
@@ -9,12 +9,14 @@ import { CreateCommentDto } from './dto/create-comment.dto.js';
 import { SupportLevel, Priority, Prisma, IssueStatus, NotificationType } from '@prisma/client';
 import { normalizeIssueStatus } from './status-mapper.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { AttachmentsService } from '../attachments/attachments.service.js';
 
 @Injectable()
 export class IssuesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    @Optional() private readonly attachmentsService?: AttachmentsService,
   ) { }
 
   /**
@@ -123,6 +125,7 @@ export class IssuesService {
       await tx.activityEvent.create({
         data: {
           issueId: issue.id,
+          projectId: project.id,
           userId: reporterId,
           action: 'created',
           details: `Created issue ${issue.id} with priority ${issue.priority}`,
@@ -399,6 +402,7 @@ export class IssuesService {
       await tx.activityEvent.create({
         data: {
           issueId: id,
+          projectId: updatedRecord.projectId,
           userId,
           action: 'updated',
           details: `Updated attributes on issue ${id}`,
@@ -493,6 +497,7 @@ export class IssuesService {
           await tx.activityEvent.create({
             data: {
               issueId: id,
+              projectId: updatedIssue.projectId,
               userId: validUserId,
               action: 'status_changed',
               details: `Changed status of ${id} from ${issue.status} to ${targetStatus}`,
@@ -577,6 +582,7 @@ export class IssuesService {
       await tx.activityEvent.create({
         data: {
           issueId: id,
+          projectId: issue.projectId,
           userId,
           action: 'escalated',
           details: `Escalated ${id} (${issue.supportLevel} -> ${dto.toLevel}): ${dto.reason}`,
@@ -654,6 +660,7 @@ export class IssuesService {
       await this.prisma.activityEvent.create({
         data: {
           issueId,
+          projectId: issue.projectId,
           userId: authorId,
           action: 'commented',
           details: `Added a comment on ${issueId}`,
@@ -763,6 +770,15 @@ export class IssuesService {
    */
   async remove(id: string) {
     await this.findOne(id);
+    if (this.attachmentsService && this.prisma.attachment?.findMany) {
+      const attachments = await this.prisma.attachment.findMany({
+        where: { issueId: id },
+        select: { id: true, filename: true },
+      });
+      if (attachments.length > 0) {
+        await this.attachmentsService.deleteFilesForIssue(attachments);
+      }
+    }
     await this.prisma.issue.delete({ where: { id } });
     return { success: true, deletedId: id, message: `Issue ${id} has been successfully removed.` };
   }

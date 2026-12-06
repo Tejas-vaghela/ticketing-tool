@@ -182,16 +182,24 @@ describe('SystemService', () => {
       );
     });
 
-    it('should execute restore transaction when valid payload is provided', async () => {
+    it('should execute full restore transaction across all collections and handle DB failures', async () => {
       const mockPayload = {
         version: '1.0.0',
         data: {
           users: [{ id: 'user-1', email: 'test@example.com', name: 'Test' }],
+          settings: { id: 'singleton', appName: 'Inbox' },
           projects: [{ id: 'proj-1', key: 'TEST', name: 'Test Proj', leadId: 'user-1' }],
+          sprints: [{ id: 'sprint-1', projectId: 'proj-1', name: 'S1' }],
+          epics: [{ id: 'epic-1', projectId: 'proj-1', name: 'E1' }],
+          issues: [{ id: 'TEST-1', title: 'Bug', type: 'Bug', status: 'Open', priority: 'High', supportLevel: 'L1', reporterId: 'user-1', projectId: 'proj-1' }],
+          comments: [{ id: 'c1', issueId: 'TEST-1', authorId: 'user-1', content: 'Hi' }],
+          attachments: [{ id: 'a1', issueId: 'TEST-1', filename: 'f.txt', fileType: 'text/plain', fileSize: 5 }],
+          escalationRecords: [{ id: 'e1', issueId: 'TEST-1', fromLevel: 'L1', toLevel: 'L2', reason: 'Esc', escalatedByUserId: 'user-1' }],
+          savedFilters: [{ id: 'sf1', userId: 'user-1', name: 'Open', filters: {} }],
         },
       };
 
-      mockPrismaService.$transaction.mockImplementation(async (cb: any) => {
+      mockPrismaService.$transaction.mockImplementationOnce(async (cb: any) => {
         const mockTx = {
           attachment: { deleteMany: vi.fn(), createMany: vi.fn() },
           comment: { deleteMany: vi.fn(), createMany: vi.fn() },
@@ -199,9 +207,9 @@ describe('SystemService', () => {
           activityEvent: { deleteMany: vi.fn(), create: vi.fn(), createMany: vi.fn() },
           notification: { deleteMany: vi.fn(), createMany: vi.fn() },
           savedFilter: { deleteMany: vi.fn(), createMany: vi.fn() },
-          issue: { deleteMany: vi.fn(), createMany: vi.fn() },
-          epic: { deleteMany: vi.fn(), createMany: vi.fn() },
-          sprint: { deleteMany: vi.fn(), createMany: vi.fn() },
+          issue: { deleteMany: vi.fn(), createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+          epic: { deleteMany: vi.fn(), createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+          sprint: { deleteMany: vi.fn(), createMany: vi.fn().mockResolvedValue({ count: 1 }) },
           project: { deleteMany: vi.fn(), createMany: vi.fn().mockResolvedValue({ count: 1 }) },
           user: { deleteMany: vi.fn(), createMany: vi.fn().mockResolvedValue({ count: 1 }) },
           settings: { deleteMany: vi.fn(), create: vi.fn() },
@@ -210,13 +218,33 @@ describe('SystemService', () => {
       });
 
       const res = await service.importDatabase(mockPayload, 'admin-1');
-
       expect(res.success).toBe(true);
-      expect(mockPrismaService.$transaction).toHaveBeenCalled();
+      expect(res.restoredCounts).toEqual({
+        users: 1,
+        projects: 1,
+        sprints: 1,
+        epics: 1,
+        issues: 1,
+        settings: 1,
+      });
+
+      mockPrismaService.$transaction.mockRejectedValueOnce(new Error('Restore deadlock'));
+      await expect(service.importDatabase(mockPayload, 'admin-1')).rejects.toThrow(
+        'An error occurred while restoring the database from backup.',
+      );
     });
   });
 
   describe('resetToFactorySeed', () => {
+    it('should forbid factory reset when NODE_ENV=production', async () => {
+      const prevEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'production';
+      await expect(service.resetToFactorySeed('admin-1')).rejects.toThrow(
+        'Factory database reset is disabled in production environments',
+      );
+      process.env.NODE_ENV = prevEnv;
+    });
+
     it('should reset database and seed initial models atomically', async () => {
       mockPrismaService.$transaction.mockImplementation(async (cb: any) => {
         const mockTx = {

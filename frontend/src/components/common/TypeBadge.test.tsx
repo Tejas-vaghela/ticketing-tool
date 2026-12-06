@@ -28,10 +28,16 @@ describe('TypeBadge Component', () => {
     expect(screen.getByTitle('Type: Epic')).toBeDefined();
   });
 
-  it('should hide text when showText is false', () => {
-    render(<TypeBadge type="Task" showText={false} />);
+  it('should hide text when showText is false and render Sub-task variant', () => {
+    render(
+      <>
+        <TypeBadge type="Task" showText={false} />
+        <TypeBadge type="Sub-task" size="sm" />
+      </>,
+    );
     expect(screen.queryByText('Task')).toBeNull();
     expect(screen.getByTitle('Type: Task')).toBeDefined();
+    expect(screen.getByText('Sub-task')).toBeDefined();
   });
 });
 
