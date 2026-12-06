@@ -67,6 +67,7 @@ export const SettingsPage: React.FC = () => {
     setIsSaving(true);
     try {
       await updateSettings({
+        theme,
         workspaceName,
         notificationsEnabled,
         slaSettings: {

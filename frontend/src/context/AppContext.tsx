@@ -247,11 +247,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   // Theme management
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = storage.getSettings().theme;
-    if (saved === 'dark') return 'dark';
-    if (saved === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark';
+  const THEME_OVERRIDE_KEY = 'inbox_theme_override';
+  const resolveThemeValue = (mode?: string): 'light' | 'dark' => {
+    if (mode === 'dark') return 'dark';
+    if (mode === 'light') return 'light';
+    if (mode === 'system' && typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      return 'dark';
+    }
     return 'light';
+  };
+
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const override = localStorage.getItem(THEME_OVERRIDE_KEY);
+      if (override === 'dark' || override === 'light' || override === 'system') {
+        return resolveThemeValue(override);
+      }
+    } catch {
+      // Ignore storage access failures
+    }
+    return resolveThemeValue(storage.getSettings().theme);
   });
 
   useEffect(() => {
@@ -263,33 +278,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [theme]);
 
-  const toggleTheme = useCallback(() => {
-    setTheme(prev => {
-      const next: 'light' | 'dark' = prev === 'light' ? 'dark' : 'light';
-      const newSettings: Settings = { ...settings, theme: next };
-      setSettings(newSettings);
+  const persistThemeSetting = useCallback((mode: 'light' | 'dark' | 'system') => {
+    try {
+      localStorage.setItem(THEME_OVERRIDE_KEY, mode);
+    } catch {
+      // Ignore storage access failures
+    }
+    setSettings(prev => {
+      const newSettings: Settings = { ...prev, theme: mode };
       storage.saveSettings(newSettings);
-      return next;
+      return newSettings;
     });
-  }, [settings]);
+    if (tokenStorage.getToken()) {
+      void settingsApi
+        .updateSettings({ theme: mode })
+        .then(updated => {
+          if (updated && typeof updated === 'object') {
+            try {
+              localStorage.removeItem(THEME_OVERRIDE_KEY);
+            } catch {
+              // Ignore storage access failures
+            }
+            setSettings(prev => {
+              const merged: Settings = { ...prev, ...updated, theme: updated.theme || mode };
+              storage.saveSettings(merged);
+              return merged;
+            });
+          }
+        })
+        .catch(() => {
+          // Non-admin role (403) or offline: keep local browser theme override active
+        });
+    }
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    const next: 'light' | 'dark' = theme === 'light' ? 'dark' : 'light';
+    setTheme(next);
+    persistThemeSetting(next);
+  }, [theme, persistThemeSetting]);
 
   const setThemeExplicit = useCallback((mode: 'light' | 'dark') => {
-    const newSettings: Settings = { ...settings, theme: mode };
-    setSettings(newSettings);
-    storage.saveSettings(newSettings);
     setTheme(mode);
-  }, [settings]);
+    persistThemeSetting(mode);
+  }, [persistThemeSetting]);
 
   const setThemeMode = useCallback((mode: 'light' | 'dark' | 'system') => {
-    const newSettings: Settings = { ...settings, theme: mode };
-    setSettings(newSettings);
-    storage.saveSettings(newSettings);
-    if (mode === 'dark') setTheme('dark');
-    else if (mode === 'light') setTheme('light');
-    else {
-      setTheme(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    }
-  }, [settings]);
+    setTheme(resolveThemeValue(mode));
+    persistThemeSetting(mode);
+  }, [persistThemeSetting]);
 
   const hydrateWorkspaceData = useCallback(async (userId: string) => {
     setIsNotificationsLoading(true);
@@ -367,13 +404,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (settingsRes.status === 'fulfilled' && settingsRes.value) {
-      setSettings(settingsRes.value);
-      storage.saveSettings(settingsRes.value);
-      const dbTheme = settingsRes.value.theme;
-      if (dbTheme === 'dark' || dbTheme === 'light') {
-        setTheme(dbTheme);
-      } else if (dbTheme === 'system') {
-        setTheme(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      let localOverride: string | null = null;
+      try {
+        localOverride = localStorage.getItem(THEME_OVERRIDE_KEY);
+      } catch {
+        localOverride = null;
+      }
+      const hasOverride = localOverride === 'dark' || localOverride === 'light' || localOverride === 'system';
+      const effectiveTheme = hasOverride ? localOverride : settingsRes.value.theme;
+      const mergedSettings: Settings = {
+        ...settingsRes.value,
+        ...(effectiveTheme ? { theme: effectiveTheme as Settings['theme'] } : {}),
+      };
+      setSettings(mergedSettings);
+      storage.saveSettings(mergedSettings);
+      if (effectiveTheme === 'dark' || effectiveTheme === 'light' || effectiveTheme === 'system') {
+        setTheme(resolveThemeValue(effectiveTheme));
       }
     }
 
@@ -1486,6 +1532,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Settings
   const updateSettings = useCallback(async (newSettings: Partial<Settings>): Promise<Settings | null> => {
+    if (newSettings.theme === 'dark' || newSettings.theme === 'light' || newSettings.theme === 'system') {
+      setTheme(resolveThemeValue(newSettings.theme));
+      try {
+        localStorage.setItem(THEME_OVERRIDE_KEY, newSettings.theme);
+      } catch {
+        // Ignore storage access failures
+      }
+    }
     setSettings(prev => {
       const next = { ...prev, ...newSettings };
       storage.saveSettings(next);
@@ -1493,10 +1547,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     try {
       const updated = await settingsApi.updateSettings(newSettings);
-      if (updated) {
-        setSettings(updated);
-        storage.saveSettings(updated);
-        return updated;
+      if (updated && typeof updated === 'object') {
+        if (newSettings.theme) {
+          try {
+            localStorage.removeItem(THEME_OVERRIDE_KEY);
+          } catch {
+            // Ignore storage access failures
+          }
+        }
+        let mergedResult: Settings | null = null;
+        setSettings(prev => {
+          const merged = { ...prev, ...updated, ...(newSettings.theme ? { theme: updated.theme || newSettings.theme } : {}) };
+          storage.saveSettings(merged);
+          mergedResult = merged;
+          return merged;
+        });
+        if (updated.theme === 'dark' || updated.theme === 'light' || updated.theme === 'system') {
+          setTheme(resolveThemeValue(updated.theme));
+        }
+        return mergedResult || updated;
       }
     } catch (err) {
       console.warn('[AppContext] Backend updateSettings error, persisted locally:', err);
@@ -1506,10 +1575,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetSettings = useCallback(async (): Promise<Settings | null> => {
     try {
+      localStorage.removeItem(THEME_OVERRIDE_KEY);
+    } catch {
+      // Ignore storage access failures
+    }
+    try {
       const reset = await settingsApi.resetSettings();
-      if (reset) {
+      if (reset && typeof reset === 'object') {
         setSettings(reset);
         storage.saveSettings(reset);
+        if (reset.theme === 'dark' || reset.theme === 'light' || reset.theme === 'system') {
+          setTheme(resolveThemeValue(reset.theme));
+        }
         return reset;
       }
     } catch (err) {
@@ -1517,6 +1594,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const defaultSettings = storage.getSettings();
     setSettings(defaultSettings);
+    setTheme(resolveThemeValue(defaultSettings.theme));
     return defaultSettings;
   }, []);
 

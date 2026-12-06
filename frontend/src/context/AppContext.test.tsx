@@ -387,4 +387,88 @@ describe('AppContext & useApp hook', () => {
     expect(warnSpy).toHaveBeenCalled();
     expect(errSpy).toHaveBeenCalled();
   });
+
+  it('persists dark theme to backend and preserves local override when backend returns light after 403', async () => {
+    tokenStorage.setToken('valid-jwt');
+    vi.spyOn(authApi, 'getMe').mockResolvedValue({
+      id: 'user-1',
+      name: 'Tejas',
+      email: 'tejas@inbox.io',
+      role: 'Developer',
+      department: 'Eng',
+      supportLevels: ['L1'],
+      avatar: '',
+      timezone: 'UTC',
+      status: 'Active',
+    });
+    vi.spyOn(usersApi, 'listUsers').mockResolvedValue([]);
+    vi.spyOn(projectsApi, 'listProjects').mockResolvedValue([]);
+    vi.spyOn(notificationsApi, 'getNotifications').mockResolvedValue([]);
+    vi.spyOn(issuesApi, 'listIssues').mockResolvedValue([]);
+    vi.spyOn(epicsApi, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(sprintsApi, 'listSprints').mockResolvedValue([]);
+    vi.spyOn(savedFiltersApi, 'listFilters').mockResolvedValue([]);
+    vi.spyOn(activityApi, 'getFeed').mockResolvedValue({ items: [], hasMore: false, total: 0 });
+    vi.spyOn(settingsApi, 'getSettings').mockResolvedValue({
+      appName: 'Inbox',
+      tagline: 'Aligned',
+      workspaceName: 'Acme',
+      theme: 'light',
+      notificationsEnabled: true,
+      slaRules: {
+        Highest: { responseHours: 1, resolutionHours: 4 },
+        High: { responseHours: 2, resolutionHours: 8 },
+        Medium: { responseHours: 4, resolutionHours: 24 },
+        Low: { responseHours: 8, resolutionHours: 48 },
+        Lowest: { responseHours: 24, resolutionHours: 72 },
+      },
+      notifications: {
+        issueAssigned: true,
+        commentAdded: true,
+        statusChanged: true,
+        mention: true,
+        sprintStarted: true,
+        sprintCompleted: true,
+      },
+      preferences: {
+        defaultIssueView: 'table',
+        defaultProjectId: 'proj-1',
+        dateFormat: 'YYYY-MM-DD',
+        timeFormat: 'HH:mm',
+      },
+    });
+    const updateSpy = vi.spyOn(settingsApi, 'updateSettings').mockRejectedValue(new Error('Forbidden'));
+
+    let ctx!: ReturnType<typeof useApp>;
+    const Probe = () => {
+      ctx = useApp();
+      return <div data-testid="theme">{ctx.theme}</div>;
+    };
+
+    const { unmount } = render(
+      <AppProvider>
+        <Probe />
+      </AppProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('theme').textContent).toBe('light'));
+
+    await act(async () => {
+      ctx.setTheme('dark');
+    });
+
+    expect(updateSpy).toHaveBeenCalledWith({ theme: 'dark' });
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(localStorage.getItem('inbox_theme_override')).toBe('dark');
+    unmount();
+
+    render(
+      <AppProvider>
+        <Probe />
+      </AppProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('theme').textContent).toBe('dark'));
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+  });
 });
