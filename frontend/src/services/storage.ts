@@ -8,6 +8,7 @@ import {
   ActivityEvent, 
   Notification, 
   Settings, 
+  SLASettings,
   SavedFilter,
   SLAStatus
 } from '../types';
@@ -318,7 +319,10 @@ export function getEpicById(epics: Epic[], id?: string): Epic | undefined {
 }
 
 // SLA Calculation helper
-export function calculateSLAInfo(issue: Issue): {
+export function calculateSLAInfo(
+  issue: Issue,
+  slaConfig?: SLASettings | number,
+): {
   status: SLAStatus;
   responseRemainingMs: number;
   resolutionRemainingMs: number;
@@ -328,10 +332,40 @@ export function calculateSLAInfo(issue: Issue): {
 } {
   const created = new Date(issue.createdDate).getTime();
   const now = Date.now();
-  const resolutionDeadline = created + (issue.resolutionSLAHours * 3600 * 1000);
-  const responseDeadline = created + (issue.responseSLAHours * 3600 * 1000);
-
   const isResolved = issue.status === 'Resolved' || issue.status === 'Closed';
+
+  let effectiveResponseHours = issue.responseSLAHours;
+  let effectiveResolutionHours = issue.resolutionSLAHours;
+  let warningThresholdHours = 2;
+
+  if (typeof slaConfig === 'number') {
+    if (Number.isFinite(slaConfig) && slaConfig > 0) {
+      warningThresholdHours = slaConfig;
+    }
+  } else if (slaConfig && typeof slaConfig === 'object') {
+    const rawWarn = Number(slaConfig.warningThresholdHours);
+    if (Number.isFinite(rawWarn) && rawWarn > 0) {
+      warningThresholdHours = rawWarn;
+    }
+    if (!isResolved) {
+      const tierHours: Record<string, [number, number]> = {
+        L1: [slaConfig.l1ResponseHours, slaConfig.l1ResolutionHours],
+        L2: [slaConfig.l2ResponseHours, slaConfig.l2ResolutionHours],
+        L3: [slaConfig.l3ResponseHours, slaConfig.l3ResolutionHours],
+      };
+      const pair = tierHours[issue.supportLevel];
+      if (pair) {
+        const resp = Number(pair[0]);
+        const res = Number(pair[1]);
+        if (Number.isFinite(resp) && resp > 0) effectiveResponseHours = resp;
+        if (Number.isFinite(res) && res > 0) effectiveResolutionHours = res;
+      }
+    }
+  }
+
+  const resolutionDeadline = created + (effectiveResolutionHours * 3600 * 1000);
+  const responseDeadline = created + (effectiveResponseHours * 3600 * 1000);
+
   const resolvedTime = issue.resolvedAt ? new Date(issue.resolvedAt).getTime() : now;
 
   const resolutionRemainingMs = resolutionDeadline - (isResolved ? resolvedTime : now);
@@ -349,8 +383,8 @@ export function calculateSLAInfo(issue: Issue): {
   let status: SLAStatus = 'Within SLA';
   if (isResolutionBreached || isResponseBreached) {
     status = 'Breached';
-  } else if (!isResolved && resolutionRemainingMs < 2 * 3600 * 1000) {
-    // Less than 2 hours remaining
+  } else if (!isResolved && resolutionRemainingMs < warningThresholdHours * 3600 * 1000) {
+    // Less than configured warning threshold hours remaining
     status = 'At Risk';
   }
 
@@ -361,7 +395,8 @@ export function calculateSLAInfo(issue: Issue): {
   } else if (resolutionRemainingMs > 0) {
     const hours = Math.floor(resolutionRemainingMs / (3600 * 1000));
     const mins = Math.floor((resolutionRemainingMs % (3600 * 1000)) / (60 * 1000));
-    resolutionText = `${hours.toString().padStart(2, '0')}h ${mins.toString().padStart(2, '0')}m remaining`;
+    const remLabel = `${hours.toString().padStart(2, '0')}h ${mins.toString().padStart(2, '0')}m remaining`;
+    resolutionText = isResponseBreached ? `Response breached · ${remLabel}` : remLabel;
   } else {
     const exceededMs = Math.abs(resolutionRemainingMs);
     const hours = Math.floor(exceededMs / (3600 * 1000));

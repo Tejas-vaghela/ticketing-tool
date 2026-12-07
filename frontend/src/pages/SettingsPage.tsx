@@ -66,7 +66,7 @@ export const SettingsPage: React.FC = () => {
     e.preventDefault();
     setIsSaving(true);
     try {
-      await updateSettings({
+      const saved = await updateSettings({
         theme,
         workspaceName,
         notificationsEnabled,
@@ -80,7 +80,11 @@ export const SettingsPage: React.FC = () => {
           warningThresholdHours: Number(warningThreshold),
         },
       });
-      addToast('Settings Saved', 'Workspace configuration and SLA policies updated successfully.', 'success');
+      if (saved) {
+        addToast('Settings Saved', 'Workspace configuration and SLA policies updated successfully.', 'success');
+      } else {
+        addToast('Save Warning', 'Saved locally only. Admin or Project Manager role is required to sync to database.', 'warning');
+      }
     } catch (err) {
       console.error('Failed to save settings:', err);
       addToast('Save Failed', 'Could not sync settings to server. Saved locally.', 'warning');

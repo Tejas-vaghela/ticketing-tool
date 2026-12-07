@@ -37,7 +37,7 @@ const PRIORITY_COLORS: Record<string, string> = {
 };
 
 export const ReportsPage: React.FC = () => {
-  const { issues, projects, users, addToast } = useApp();
+  const { issues, projects, users, settings, addToast } = useApp();
   const [backendSummary, setBackendSummary] = React.useState<ReportsSummary | null>(null);
   const [slaMetrics, setSlaMetrics] = React.useState<SlaMetrics | null>(null);
 
@@ -55,7 +55,7 @@ export const ReportsPage: React.FC = () => {
       }
     }
     loadReports();
-  }, [issues.length]);
+  }, [issues.length, settings?.slaSettings]);
 
   // Aggregate Metrics
   const stats = useMemo(() => {
@@ -76,7 +76,7 @@ export const ReportsPage: React.FC = () => {
     let totalEscalated = 0;
 
     issues.forEach(i => {
-      const sla = calculateSLAInfo(i);
+      const sla = calculateSLAInfo(i, settings?.slaSettings);
       if (sla.status === 'Breached') totalBreached++;
       else if (sla.status === 'At Risk') totalAtRisk++;
       else totalWithinSLA++;
@@ -156,7 +156,7 @@ export const ReportsPage: React.FC = () => {
       i.supportLevel,
       i.priority,
       i.status,
-      calculateSLAInfo(i).status,
+      calculateSLAInfo(i, settings?.slaSettings).status,
       i.isEscalated ? 'Yes' : 'No',
       i.createdDate,
     ]);

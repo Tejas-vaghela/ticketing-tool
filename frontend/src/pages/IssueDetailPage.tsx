@@ -50,6 +50,7 @@ export const IssueDetailPage: React.FC = () => {
     comments, 
     activity,
     currentUser, 
+    settings,
     updateIssue, 
     deleteIssue, 
     addComment,
@@ -182,7 +183,7 @@ export const IssueDetailPage: React.FC = () => {
   const reporter = users.find(u => u.id === issue.reporterId);
   const sprint = sprints.find(s => s.id === issue.sprintId);
   const epic = epics.find(e => e.id === issue.epicId);
-  const sla = calculateSLAInfo(issue);
+  const sla = calculateSLAInfo(issue, settings?.slaSettings);
 
   // Issue comments
   const issueComments = comments

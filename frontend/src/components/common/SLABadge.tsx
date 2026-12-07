@@ -1,6 +1,7 @@
 import React from 'react';
-import { Issue } from '../../types';
+import { Issue, SLASettings } from '../../types';
 import { calculateSLAInfo } from '../../services/storage';
+import { useApp } from '../../context/AppContext';
 import { Clock, AlertTriangle, CheckCircle } from 'lucide-react';
 
 interface Props {
@@ -10,7 +11,13 @@ interface Props {
 }
 
 export const SLABadge: React.FC<Props> = ({ issue, size = 'md', showDetails = false }) => {
-  const sla = calculateSLAInfo(issue);
+  let slaSettings: SLASettings | undefined;
+  try {
+    slaSettings = useApp()?.settings?.slaSettings;
+  } catch {
+    slaSettings = undefined;
+  }
+  const sla = calculateSLAInfo(issue, slaSettings);
 
   const getStyle = () => {
     switch (sla.status) {

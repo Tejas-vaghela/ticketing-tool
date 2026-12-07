@@ -20,6 +20,37 @@ export class IssuesService {
   ) { }
 
   /**
+   * Helper: Read Support Level SLA overrides from Settings if configured.
+   */
+  private async getConfiguredTierSLA(
+    supportLevel: SupportLevel,
+  ): Promise<{ response: number; resolution: number } | null> {
+    if (!this.prisma.settings?.findUnique) {
+      return null;
+    }
+    const settingsRow = await this.prisma.settings.findUnique({
+      where: { id: 'singleton' },
+    });
+    const slaSettings = (settingsRow?.slaSettings || null) as Record<string, any> | null;
+    if (!slaSettings) return null;
+
+    const map: Record<SupportLevel, [string, string]> = {
+      [SupportLevel.L1]: ['l1ResponseHours', 'l1ResolutionHours'],
+      [SupportLevel.L2]: ['l2ResponseHours', 'l2ResolutionHours'],
+      [SupportLevel.L3]: ['l3ResponseHours', 'l3ResolutionHours'],
+    };
+    const keys = map[supportLevel];
+    if (!keys) return null;
+
+    const response = Number(slaSettings[keys[0]]);
+    const resolution = Number(slaSettings[keys[1]]);
+    if (Number.isFinite(response) && response > 0 && Number.isFinite(resolution) && resolution > 0) {
+      return { response, resolution };
+    }
+    return null;
+  }
+
+  /**
    * Helper: Calculate SLA thresholds based on issue priority.
    */
   private getSLAHours(priority: Priority): { response: number; resolution: number } {
@@ -67,7 +98,7 @@ export class IssuesService {
       }
     }
     const nextId = `${project.key}-${maxNum + 1}`;
-    const sla = this.getSLAHours(dto.priority);
+    const sla = (await this.getConfiguredTierSLA(dto.supportLevel)) ?? this.getSLAHours(dto.priority);
     const initialStatus = dto.status
       ? (normalizeIssueStatus(dto.status) ?? IssueStatus.Open)
       : IssueStatus.Open;
@@ -555,6 +586,8 @@ export class IssuesService {
       if (!userExists) assignedToUserId = null;
     }
 
+    const targetTierSla = await this.getConfiguredTierSLA(dto.toLevel);
+
     const result = await this.prisma.$transaction(async (tx) => {
       // 1. Create audit escalation record
       const escalationRecord = await tx.escalationRecord.create({
@@ -596,6 +629,12 @@ export class IssuesService {
           supportLevel: dto.toLevel,
           isEscalated: true,
           assigneeId: assignedToUserId,
+          ...(targetTierSla
+            ? {
+                responseSLAHours: targetTierSla.response,
+                resolutionSLAHours: targetTierSla.resolution,
+              }
+            : {}),
         },
         include: {
           assignee: true,

@@ -67,6 +67,44 @@ export class SettingsService {
   }
 
   /**
+   * Synchronizes responseSLAHours and resolutionSLAHours on active (unresolved)
+   * issues when Support Level SLA Policies are updated or reset.
+   */
+  private async syncActiveIssueSlaFromSettings(slaSettings?: Record<string, any> | null) {
+    if (!slaSettings || !this.prisma.issue?.updateMany) {
+      return;
+    }
+
+    const tiers: Array<{ level: 'L1' | 'L2' | 'L3'; respKey: string; resKey: string }> = [
+      { level: 'L1', respKey: 'l1ResponseHours', resKey: 'l1ResolutionHours' },
+      { level: 'L2', respKey: 'l2ResponseHours', resKey: 'l2ResolutionHours' },
+      { level: 'L3', respKey: 'l3ResponseHours', resKey: 'l3ResolutionHours' },
+    ];
+
+    for (const tier of tiers) {
+      const responseSLAHours = Number(slaSettings[tier.respKey]);
+      const resolutionSLAHours = Number(slaSettings[tier.resKey]);
+      if (
+        Number.isFinite(responseSLAHours) &&
+        responseSLAHours > 0 &&
+        Number.isFinite(resolutionSLAHours) &&
+        resolutionSLAHours > 0
+      ) {
+        await this.prisma.issue.updateMany({
+          where: {
+            supportLevel: tier.level,
+            status: { notIn: ['Resolved', 'Closed'] },
+          },
+          data: {
+            responseSLAHours,
+            resolutionSLAHours,
+          },
+        });
+      }
+    }
+  }
+
+  /**
    * Updates workspace settings.
    */
   async updateSettings(dto: UpdateSettingsDto) {
@@ -88,6 +126,10 @@ export class SettingsService {
         ...(dto.rolePageAccess !== undefined && { rolePageAccess: dto.rolePageAccess }),
       },
     });
+
+    if (dto.slaSettings) {
+      await this.syncActiveIssueSlaFromSettings(dto.slaSettings);
+    }
 
     return updated;
   }
@@ -113,6 +155,8 @@ export class SettingsService {
         rolePageAccess: DEFAULT_SETTINGS.rolePageAccess,
       },
     });
+
+    await this.syncActiveIssueSlaFromSettings(DEFAULT_SETTINGS.slaSettings);
 
     return reset;
   }

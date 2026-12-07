@@ -27,7 +27,7 @@ import { EscalateModal } from '../components/issue/EscalateModal';
 import { CreateIssueModal } from '../components/issue/CreateIssueModal';
 
 export const SupportCenterPage: React.FC = () => {
-  const { issues, users, projects, currentUser } = useApp();
+  const { issues, users, projects, settings } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -65,7 +65,7 @@ export const SupportCenterPage: React.FC = () => {
 
       // Breached or At Risk filter toggle
       if (onlyBreachedOrRisk) {
-        const sla = calculateSLAInfo(issue);
+        const sla = calculateSLAInfo(issue, settings?.slaSettings);
         if (sla.status === 'Within SLA') return false;
       }
 

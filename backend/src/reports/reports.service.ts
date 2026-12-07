@@ -35,6 +35,12 @@ export class ReportsService {
       },
     });
 
+    const settingsRow = this.prisma.settings?.findUnique
+      ? await this.prisma.settings.findUnique({ where: { id: 'singleton' } })
+      : null;
+    const configuredWarningHours = Number((settingsRow?.slaSettings as any)?.warningThresholdHours);
+    const hasConfiguredWarning = Number.isFinite(configuredWarningHours) && configuredWarningHours > 0;
+
     const now = Date.now();
     let totalBreached = 0;
     let totalAtRisk = 0;
@@ -101,23 +107,34 @@ export class ReportsService {
         }
       }
 
-      // Calculate SLA status
+      // Calculate SLA status (evaluating both Response and Resolution windows + warningThresholdHours)
       const createdMs = issue.createdDate.getTime();
+      const responseHours = issue.responseSLAHours || 4;
       const slaHours = issue.resolutionSLAHours || 24;
+      const responseLimitMs = responseHours * 3600000;
       const slaLimitMs = slaHours * 3600000;
+
+      const isResponseBreached = issue.firstRespondedAt
+        ? issue.firstRespondedAt.getTime() - createdMs > responseLimitMs
+        : now - createdMs > responseLimitMs;
 
       if (issue.resolvedAt) {
         const durationMs = issue.resolvedAt.getTime() - createdMs;
-        if (durationMs > slaLimitMs) {
+        if (durationMs > slaLimitMs || isResponseBreached) {
           totalBreached++;
         } else {
           totalWithinSLA++;
         }
       } else {
         const elapsedMs = now - createdMs;
-        if (elapsedMs > slaLimitMs) {
+        const remainingMs = slaLimitMs - elapsedMs;
+        if (elapsedMs > slaLimitMs || isResponseBreached) {
           totalBreached++;
-        } else if (elapsedMs > slaLimitMs * 0.75) {
+        } else if (
+          hasConfiguredWarning
+            ? remainingMs < configuredWarningHours * 3600000
+            : elapsedMs > slaLimitMs * 0.75
+        ) {
           totalAtRisk++;
         } else {
           totalWithinSLA++;

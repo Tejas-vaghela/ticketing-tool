@@ -557,15 +557,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const nextNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 1001;
     const newId = `${prefix}-${nextNum}`;
 
+    const tierMap: Record<string, [number | undefined, number | undefined]> = {
+      L1: [settings.slaSettings?.l1ResponseHours, settings.slaSettings?.l1ResolutionHours],
+      L2: [settings.slaSettings?.l2ResponseHours, settings.slaSettings?.l2ResolutionHours],
+      L3: [settings.slaSettings?.l3ResponseHours, settings.slaSettings?.l3ResolutionHours],
+    };
+    const configuredTier = tierMap[data.supportLevel];
     const priorityRule = settings.slaRules[data.priority] || { responseHours: 4, resolutionHours: 24 };
+    const responseSLAHours =
+      configuredTier && Number.isFinite(Number(configuredTier[0])) && Number(configuredTier[0]) > 0
+        ? Number(configuredTier[0])
+        : priorityRule.responseHours;
+    const resolutionSLAHours =
+      configuredTier && Number.isFinite(Number(configuredTier[1])) && Number(configuredTier[1]) > 0
+        ? Number(configuredTier[1])
+        : priorityRule.resolutionHours;
 
     const newIssue: Issue = {
       ...data,
       id: newId,
       createdDate: new Date().toISOString(),
       updatedDate: new Date().toISOString(),
-      responseSLAHours: priorityRule.responseHours,
-      resolutionSLAHours: priorityRule.resolutionHours,
+      responseSLAHours,
+      resolutionSLAHours,
       escalationHistory: [],
       attachments: [],
       isEscalated: false,
@@ -1531,6 +1545,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [notifications, addToast]);
 
   // Settings
+  const syncUnresolvedIssuesSla = useCallback((slaCfg?: Settings['slaSettings']) => {
+    if (!slaCfg) return;
+    const tierMap: Record<string, [number, number]> = {
+      L1: [Number(slaCfg.l1ResponseHours), Number(slaCfg.l1ResolutionHours)],
+      L2: [Number(slaCfg.l2ResponseHours), Number(slaCfg.l2ResolutionHours)],
+      L3: [Number(slaCfg.l3ResponseHours), Number(slaCfg.l3ResolutionHours)],
+    };
+    setIssues(prev => {
+      const next = prev.map(issue => {
+        if (issue.status === 'Resolved' || issue.status === 'Closed') return issue;
+        const pair = tierMap[issue.supportLevel];
+        if (!pair) return issue;
+        const [resp, res] = pair;
+        if (!Number.isFinite(resp) || resp <= 0 || !Number.isFinite(res) || res <= 0) return issue;
+        return { ...issue, responseSLAHours: resp, resolutionSLAHours: res };
+      });
+      storage.saveIssues(next);
+      return next;
+    });
+  }, []);
+
   const updateSettings = useCallback(async (newSettings: Partial<Settings>): Promise<Settings | null> => {
     if (newSettings.theme === 'dark' || newSettings.theme === 'light' || newSettings.theme === 'system') {
       setTheme(resolveThemeValue(newSettings.theme));
@@ -1539,6 +1574,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch {
         // Ignore storage access failures
       }
+    }
+    if (newSettings.slaSettings) {
+      syncUnresolvedIssuesSla(newSettings.slaSettings);
     }
     setSettings(prev => {
       const next = { ...prev, ...newSettings };
@@ -1562,6 +1600,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           mergedResult = merged;
           return merged;
         });
+        if (updated.slaSettings) {
+          syncUnresolvedIssuesSla(updated.slaSettings);
+        }
         if (updated.theme === 'dark' || updated.theme === 'light' || updated.theme === 'system') {
           setTheme(resolveThemeValue(updated.theme));
         }
@@ -1571,7 +1612,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.warn('[AppContext] Backend updateSettings error, persisted locally:', err);
     }
     return null;
-  }, []);
+  }, [syncUnresolvedIssuesSla]);
 
   const resetSettings = useCallback(async (): Promise<Settings | null> => {
     try {
@@ -1584,6 +1625,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (reset && typeof reset === 'object') {
         setSettings(reset);
         storage.saveSettings(reset);
+        if (reset.slaSettings) {
+          syncUnresolvedIssuesSla(reset.slaSettings);
+        }
         if (reset.theme === 'dark' || reset.theme === 'light' || reset.theme === 'system') {
           setTheme(resolveThemeValue(reset.theme));
         }
@@ -1596,7 +1640,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSettings(defaultSettings);
     setTheme(resolveThemeValue(defaultSettings.theme));
     return defaultSettings;
-  }, []);
+  }, [syncUnresolvedIssuesSla]);
 
   const resetAllData = useCallback(() => {
     storage.resetToSeedData();

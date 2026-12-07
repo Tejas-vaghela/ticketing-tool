@@ -17,7 +17,7 @@ import { calculateSLAInfo } from '../services/storage';
 import { usersApi } from '../services/api';
 
 export const ProfilePage: React.FC = () => {
-  const { currentUser, setCurrentUser, updateUser, issues, addToast } = useApp();
+  const { currentUser, setCurrentUser, updateUser, issues, settings, addToast } = useApp();
 
   const [name, setName] = useState(currentUser.name);
   const [email, setEmail] = useState(currentUser.email);
@@ -40,7 +40,7 @@ export const ProfilePage: React.FC = () => {
   const userIssues = issues.filter(i => i.assigneeId === currentUser.id);
   const resolvedIssues = userIssues.filter(i => i.status === 'Resolved' || i.status === 'Closed');
   const activeIssues = userIssues.filter(i => i.status !== 'Resolved' && i.status !== 'Closed');
-  const breachedAssigned = activeIssues.filter(i => calculateSLAInfo(i).status === 'Breached').length;
+  const breachedAssigned = activeIssues.filter(i => calculateSLAInfo(i, settings?.slaSettings).status === 'Breached').length;
 
   function getPasswordStrength(password: string): { score: number; label: string; color: string } {
     if (!password) return { score: 0, label: '', color: '' };

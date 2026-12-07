@@ -182,4 +182,50 @@ describe('storage service & helpers', () => {
     expect(storage.getAuthSession()).toEqual({ isAuthenticated: false });
     expect(errSpy).toHaveBeenCalled();
   });
+
+  it('applies Support Level SLA Policies and warningThresholdHours in calculateSLAInfo', () => {
+    const now = Date.now();
+    const issue: Issue = {
+      id: 'WEB-99',
+      title: 'Policy test',
+      description: '',
+      type: 'Bug',
+      status: 'In Progress',
+      priority: 'Medium',
+      supportLevel: 'L1',
+      reporterId: 'u1',
+      projectId: 'p1',
+      labels: [],
+      createdDate: new Date(now - 5 * 3600 * 1000).toISOString(),
+      updatedDate: new Date(now).toISOString(),
+      firstRespondedAt: new Date(now - 4.5 * 3600 * 1000).toISOString(),
+      responseSLAHours: 4,
+      resolutionSLAHours: 24,
+      escalationHistory: [],
+      attachments: [],
+    };
+
+    // With custom L1 resolution = 10h and warningThresholdHours = 6h (remaining = 5h < 6h -> At Risk)
+    const customAtRisk = calculateSLAInfo(issue, {
+      l1ResponseHours: 2,
+      l1ResolutionHours: 10,
+      l2ResponseHours: 4,
+      l2ResolutionHours: 24,
+      l3ResponseHours: 8,
+      l3ResolutionHours: 48,
+      warningThresholdHours: 6,
+    });
+    expect(customAtRisk.status).toBe('At Risk');
+
+    // Response breached while resolution still has time remaining
+    const responseOnlyBreached = calculateSLAInfo({
+      ...issue,
+      firstRespondedAt: undefined,
+      responseSLAHours: 2,
+      resolutionSLAHours: 24,
+    });
+    expect(responseOnlyBreached.status).toBe('Breached');
+    expect(responseOnlyBreached.resolutionText).toContain('Response breached');
+    expect(responseOnlyBreached.resolutionText).toContain('remaining');
+  });
 });

@@ -105,6 +105,29 @@ describe('SettingsService', () => {
       );
       expect(result).toEqual(DEFAULT_SETTINGS);
     });
+
+    it('should sync active unresolved issues when slaSettings are updated', async () => {
+      prisma.issue = { updateMany: jest.fn().mockResolvedValue({ count: 3 }) };
+      prisma.settings.findUnique.mockResolvedValue(DEFAULT_SETTINGS);
+      const customSla = {
+        l1ResponseHours: 10,
+        l1ResolutionHours: 40,
+        l2ResponseHours: 6,
+        l2ResolutionHours: 24,
+        l3ResponseHours: 3,
+        l3ResolutionHours: 12,
+        warningThresholdHours: 5,
+      };
+      prisma.settings.update.mockResolvedValue({ ...DEFAULT_SETTINGS, slaSettings: customSla });
+
+      await service.updateSettings({ slaSettings: customSla });
+
+      expect(prisma.issue.updateMany).toHaveBeenCalledTimes(3);
+      expect(prisma.issue.updateMany).toHaveBeenCalledWith({
+        where: { supportLevel: 'L1', status: { notIn: ['Resolved', 'Closed'] } },
+        data: { responseSLAHours: 10, resolutionSLAHours: 40 },
+      });
+    });
   });
 });
 

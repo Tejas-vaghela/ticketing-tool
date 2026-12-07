@@ -29,7 +29,7 @@ import { EscalateModal } from '../components/issue/EscalateModal';
 import { Issue, ActivityEvent } from '../types';
 
 export const Dashboard: React.FC = () => {
-  const { issues, projects, users, activity, currentUser } = useApp();
+  const { issues, projects, users, activity, settings } = useApp();
   const navigate = useNavigate();
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -42,7 +42,7 @@ export const Dashboard: React.FC = () => {
   const escalatedIssues = issues.filter(i => i.isEscalated && i.status !== 'Resolved' && i.status !== 'Closed').length;
   
   // SLA metrics
-  const slaStatuses = issues.map(i => calculateSLAInfo(i).status);
+  const slaStatuses = issues.map(i => calculateSLAInfo(i, settings?.slaSettings).status);
   const withinSLACount = slaStatuses.filter(s => s === 'Within SLA').length;
   const atRiskCount = slaStatuses.filter(s => s === 'At Risk').length;
   const breachedCount = slaStatuses.filter(s => s === 'Breached').length;
@@ -72,21 +72,21 @@ export const Dashboard: React.FC = () => {
   const tierSLAData = [
     {
       tier: 'L1 Frontline',
-      Within: issues.filter(i => i.supportLevel === 'L1' && calculateSLAInfo(i).status === 'Within SLA').length,
-      AtRisk: issues.filter(i => i.supportLevel === 'L1' && calculateSLAInfo(i).status === 'At Risk').length,
-      Breached: issues.filter(i => i.supportLevel === 'L1' && calculateSLAInfo(i).status === 'Breached').length,
+      Within: issues.filter(i => i.supportLevel === 'L1' && calculateSLAInfo(i, settings?.slaSettings).status === 'Within SLA').length,
+      AtRisk: issues.filter(i => i.supportLevel === 'L1' && calculateSLAInfo(i, settings?.slaSettings).status === 'At Risk').length,
+      Breached: issues.filter(i => i.supportLevel === 'L1' && calculateSLAInfo(i, settings?.slaSettings).status === 'Breached').length,
     },
     {
       tier: 'L2 Technical',
-      Within: issues.filter(i => i.supportLevel === 'L2' && calculateSLAInfo(i).status === 'Within SLA').length,
-      AtRisk: issues.filter(i => i.supportLevel === 'L2' && calculateSLAInfo(i).status === 'At Risk').length,
-      Breached: issues.filter(i => i.supportLevel === 'L2' && calculateSLAInfo(i).status === 'Breached').length,
+      Within: issues.filter(i => i.supportLevel === 'L2' && calculateSLAInfo(i, settings?.slaSettings).status === 'Within SLA').length,
+      AtRisk: issues.filter(i => i.supportLevel === 'L2' && calculateSLAInfo(i, settings?.slaSettings).status === 'At Risk').length,
+      Breached: issues.filter(i => i.supportLevel === 'L2' && calculateSLAInfo(i, settings?.slaSettings).status === 'Breached').length,
     },
     {
       tier: 'L3 Engineering',
-      Within: issues.filter(i => i.supportLevel === 'L3' && calculateSLAInfo(i).status === 'Within SLA').length,
-      AtRisk: issues.filter(i => i.supportLevel === 'L3' && calculateSLAInfo(i).status === 'At Risk').length,
-      Breached: issues.filter(i => i.supportLevel === 'L3' && calculateSLAInfo(i).status === 'Breached').length,
+      Within: issues.filter(i => i.supportLevel === 'L3' && calculateSLAInfo(i, settings?.slaSettings).status === 'Within SLA').length,
+      AtRisk: issues.filter(i => i.supportLevel === 'L3' && calculateSLAInfo(i, settings?.slaSettings).status === 'At Risk').length,
+      Breached: issues.filter(i => i.supportLevel === 'L3' && calculateSLAInfo(i, settings?.slaSettings).status === 'Breached').length,
     },
   ];
 
@@ -94,8 +94,8 @@ export const Dashboard: React.FC = () => {
   const urgentTickets = issues
     .filter(i => i.status !== 'Resolved' && i.status !== 'Closed')
     .sort((a, b) => {
-      const slaA = calculateSLAInfo(a);
-      const slaB = calculateSLAInfo(b);
+      const slaA = calculateSLAInfo(a, settings?.slaSettings);
+      const slaB = calculateSLAInfo(b, settings?.slaSettings);
       return slaA.resolutionRemainingMs - slaB.resolutionRemainingMs;
     })
     .slice(0, 5);

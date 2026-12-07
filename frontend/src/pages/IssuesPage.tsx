@@ -36,6 +36,7 @@ export const IssuesPage: React.FC = () => {
     users, 
     currentUser, 
     savedFilters, 
+    settings,
     saveFilter, 
     updateFilter,
     deleteFilter,
@@ -124,7 +125,7 @@ export const IssuesPage: React.FC = () => {
 
       // SLA Status
       if (selectedSLA !== 'ALL') {
-        const sla = calculateSLAInfo(issue);
+        const sla = calculateSLAInfo(issue, settings?.slaSettings);
         if (sla.status !== selectedSLA) return false;
       }
 
@@ -140,6 +141,7 @@ export const IssuesPage: React.FC = () => {
     selectedProject,
     selectedType,
     selectedSLA,
+    settings?.slaSettings,
   ]);
 
   // Sorting
@@ -162,8 +164,8 @@ export const IssuesPage: React.FC = () => {
         return list.sort((a, b) => priorityWeight[b.priority] - priorityWeight[a.priority]);
       case 'sla':
         return list.sort((a, b) => {
-          const aSla = calculateSLAInfo(a).resolutionRemainingMs;
-          const bSla = calculateSLAInfo(b).resolutionRemainingMs;
+          const aSla = calculateSLAInfo(a, settings?.slaSettings).resolutionRemainingMs;
+          const bSla = calculateSLAInfo(b, settings?.slaSettings).resolutionRemainingMs;
           return aSla - bSla;
         });
       case 'status':
